@@ -901,9 +901,44 @@ select.input option { background: var(--bg-elevated); }
 
 .legend-dot { width: 8px; height: 8px; border-radius: 50%; }
 
+/* ─── Dashboard Grids (responsive) ───────────────────────── */
+.dash-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 24px; }
+.dash-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
+.dash-charts { display: grid; grid-template-columns: 1.8fr 1fr; gap: 16px; margin-bottom: 16px; }
+.dash-bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+/* ─── Mobile Sidebar Toggle ──────────────────────────────── */
+.sidebar-toggle {
+  display: none;
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 1001;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-glass-heavy);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+}
+
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(28, 25, 23, 0.35);
+  backdrop-filter: blur(2px);
+  z-index: 999;
+}
+
 /* ─── Responsive ─────────────────────────────────────────── */
 @media (max-width: 1400px) {
-  .grid-5 { grid-template-columns: repeat(3, 1fr); }
+  .grid-5, .dash-grid-5 { grid-template-columns: repeat(3, 1fr); }
 }
 
 @media (max-width: 1200px) {
@@ -911,19 +946,40 @@ select.input option { background: var(--bg-elevated); }
 }
 
 @media (max-width: 1080px) {
-  .grid-5 { grid-template-columns: repeat(2, 1fr); }
+  .grid-5, .dash-grid-5 { grid-template-columns: repeat(2, 1fr); }
+  .dash-charts { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 900px) {
-  .grid-3 { grid-template-columns: repeat(2, 1fr); }
+  .grid-3, .dash-grid-3 { grid-template-columns: repeat(2, 1fr); }
   .grid-2 { grid-template-columns: 1fr; }
+  .dash-bottom { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 768px) {
   :root { --sidebar-w: 0px; }
-  .main-content { margin-left: 0; padding: 20px 16px; }
-  .sidebar { transform: translateX(-100%); }
-  .grid-2, .grid-3, .grid-4, .grid-5 { grid-template-columns: 1fr; }
+  .main-content { margin-left: 0; padding: 64px 14px 20px; }
+  .grid-2, .grid-3, .grid-4, .grid-5,
+  .dash-grid-3, .dash-grid-5 { grid-template-columns: 1fr; }
+
+  /* Off-canvas sidebar with hamburger toggle */
+  .sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.28s var(--ease-out);
+    z-index: 1000;
+    width: 250px;
+    box-shadow: none;
+  }
+  .sidebar.open { transform: translateX(0); box-shadow: var(--shadow-lg); }
+  .sidebar-toggle { display: flex; }
+  .sidebar-overlay.visible { display: block; }
+
+  /* Tables scroll horizontally instead of overflowing the viewport */
+  .data-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; }
+
+  .page-title { font-size: 1.25rem; }
+  .top-bar { margin-bottom: 18px; padding-bottom: 12px; }
+  .card, .chart-container { padding: 16px 14px; }
 }
 
 /* ─── Skeleton Loader ────────────────────────────────────── */

@@ -4,7 +4,7 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   BarChart, Bar, Cell, RadarChart, PolarGrid, PolarAngleAxis, Radar
 } from 'recharts';
-import { fetchStats, fetchEvents, fetchIncidents, fetchGeoDistribution, fetchMttdMttr, apiBase } from '../api/client';
+import { fetchStats, fetchEvents, fetchIncidents, fetchGeoDistribution, fetchMttdMttr, fetchQueueStatus, apiBase } from '../api/client';
 import { getSeverity, formatDateTime } from '../utils/helpers';
 import { RiskBadge, AttackTypeBadge } from '../components/Badges';
 import LiveFeed from '../components/LiveFeed';
@@ -66,7 +66,15 @@ export default function DashboardPage() {
   const [mttd, setMttd] = useState({});
   const [loading, setLoading] = useState(true);
   const [pulse, setPulse] = useState(false);
+  const [queueHealth, setQueueHealth] = useState(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const poll = () => fetchQueueStatus().then(setQueueHealth).catch(() => setQueueHealth(null));
+    poll();
+    const t = setInterval(poll, 15000);
+    return () => clearInterval(t);
+  }, []);
 
   const load = async () => {
     try {
@@ -144,6 +152,18 @@ export default function DashboardPage() {
               }} />
             </label>
             <div style={{ height: 16, width: 1, background: 'var(--border-mid)' }} />
+            {queueHealth && (
+              <span title={`pending: ${queueHealth.pending ?? 0}`} style={{
+                padding: '5px 12px', borderRadius: 'var(--radius-sm)', letterSpacing: 1,
+                background: queueHealth.mode === 'async' ? 'rgba(5,150,105,0.08)' : 'rgba(217,119,6,0.08)',
+                border: `1px solid ${queueHealth.mode === 'async' ? 'rgba(5,150,105,0.25)' : 'rgba(217,119,6,0.3)'}`,
+                color: queueHealth.mode === 'async' ? 'var(--accent-green)' : 'var(--accent-amber)',
+              }}>
+                {queueHealth.mode === 'async'
+                  ? `ASYNC · ${queueHealth.queued ?? 0} QUEUED`
+                  : 'SYNC FALLBACK'}
+              </span>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)', boxShadow: '0 0 8px rgba(74,93,79,0.5)', animation: 'pulse-live 2s ease-in-out infinite', display: 'inline-block' }}/>
               <span style={{ color: 'var(--accent)', fontWeight: 600 }}>LIVE</span>
@@ -184,7 +204,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── KPI Grid ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 14, marginBottom: 24 }}>
+      <div className="dash-grid-5">
         {[
           { label: 'TOTAL EVENTS', value: stats.total_events, accent: 'var(--accent)', accentRaw: '#4A5D4F', icon: '◉', glow: 'rgba(74,93,79,0.15)' },
           { label: 'OPEN INCIDENTS', value: openIncidents, accent: 'var(--accent-red)', accentRaw: '#B91C1C', icon: '⚠', glow: 'rgba(185,28,28,0.12)' },
@@ -207,7 +227,7 @@ export default function DashboardPage() {
       </div>
 
       {/* MTTD/MTTR Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 24 }}>
+      <div className="dash-grid-3">
         {[
           { label: 'MTTD (MEAN TIME TO DETECT)', value: formatDuration(mttd.mttd_avg_seconds), accent: 'var(--accent-blue)', accentRaw: '#2563EB', icon: '\u23F1', glow: 'rgba(37,99,235,0.12)' },
           { label: 'MTTR (MEAN TIME TO RESPOND)', value: formatDuration(mttd.mttr_avg_seconds), accent: 'var(--accent-purple)', accentRaw: '#7C3AED', icon: '\u26A1', glow: 'rgba(124,58,237,0.12)' },
@@ -225,7 +245,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Charts Row ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr', gap: 16, marginBottom: 16 }}>
+      <div className="dash-charts">
 
         {/* Hourly Activity Area Chart */}
         <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: '20px 20px 12px', boxShadow: 'var(--shadow-sm)' }}>
@@ -269,7 +289,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Bottom Row ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div className="dash-bottom">
 
         {/* Left: Active Incidents */}
         <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: 20, boxShadow: 'var(--shadow-sm)' }}>

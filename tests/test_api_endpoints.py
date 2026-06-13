@@ -87,7 +87,7 @@ class TestAuthRegister:
     def test_register_success(self, client):
         resp = client.post("/api/auth/register", json={
             "email": "new@example.com",
-            "password": "pass123",
+            "password": "pass12345",
             "display_name": "New User",
         })
         assert resp.status_code == 200
@@ -108,7 +108,7 @@ class TestAuthRegister:
     def test_register_duplicate_email(self, client, registered_user):
         resp = client.post("/api/auth/register", json={
             "email": "testuser@example.com",
-            "password": "another",
+            "password": "another123",
         })
         assert resp.status_code == 409
 

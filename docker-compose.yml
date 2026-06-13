@@ -17,8 +17,12 @@
 services:
 
   postgres:
-    image: postgres:16-alpine
+    # TimescaleDB = Postgres 16 + time-series extension (hypertables, compression).
+    # shared_preload_libraries must be set via command: the image's init scripts
+    # only run on a fresh volume, so existing deployments would miss it otherwise.
+    image: timescale/timescaledb:2.15.2-pg16
     container_name: trustflow-postgres
+    command: postgres -c shared_preload_libraries=timescaledb
     environment:
       POSTGRES_DB:       ${POSTGRES_DB:-trustflow}
       POSTGRES_USER:     ${POSTGRES_USER:-trustflow}
@@ -70,6 +74,10 @@ services:
       TO_WHATSAPP:        ${TO_WHATSAPP:-}
       ENABLE_TELEGRAM:    ${ENABLE_TELEGRAM:-false}
       ENABLE_WHATSAPP:    ${ENABLE_WHATSAPP:-false}
+      ENABLE_ML_INGEST:   ${ENABLE_ML_INGEST:-false}
+      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      LOG_COMPRESSION_AFTER_DAYS: ${LOG_COMPRESSION_AFTER_DAYS:-7}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-}
     ports:
       - "8000:8000"
     depends_on:
@@ -88,6 +96,45 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: trustflow-worker
+    environment:
+      DATABASE_URL:       postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trustflow}
+      REDIS_URL:          redis://redis:6379/0
+      JWT_SECRET_KEY:     ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
+      OTX_API_KEY:        ${OTX_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID:   ${TELEGRAM_CHAT_ID:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN:  ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}
+      TO_WHATSAPP:        ${TO_WHATSAPP:-}
+      ENABLE_TELEGRAM:    ${ENABLE_TELEGRAM:-false}
+      ENABLE_WHATSAPP:    ${ENABLE_WHATSAPP:-false}
+      ENABLE_ML_INGEST:   ${ENABLE_ML_INGEST:-false}
+      RETRAIN_MIN_FEEDBACK: ${RETRAIN_MIN_FEEDBACK:-50}
+      RETRAIN_FP_THRESHOLD: ${RETRAIN_FP_THRESHOLD:-15}
+      CUDA_VISIBLE_DEVICES: ""
+      TF_CPP_MIN_LOG_LEVEL: "3"
+      TF_ENABLE_ONEDNN_OPTS: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+      - ./logs_ingest:/app/logs_ingest
+      - ./models:/app/models
+    command: python -m src.ingest_worker
+    restart: unless-stopped
 
   ingestion:
     build:

@@ -255,6 +255,11 @@ JWT_SECRET_KEY=<64-char-random-string>
 # python -c "import secrets; print(secrets.token_urlsafe(64))"
 ```
 
+> **Security note:** `.env` is gitignored and must never be committed. If your
+> `.env` was ever shared or copied (e.g. zipped with the repo), rotate
+> `JWT_SECRET_KEY` and `POSTGRES_PASSWORD` immediately — rotating the JWT secret
+> invalidates all active sessions, which is the intended effect.
+
 ### 2. Start the stack
 
 ```bash

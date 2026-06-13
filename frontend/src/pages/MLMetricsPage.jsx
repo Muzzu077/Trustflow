@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fetchMLMetrics, fetchExplainability, fetchModelDrift, fetchAdversarialResults, runAdversarialTests } from '../api/client';
+import { fetchMLMetrics, fetchExplainability, fetchModelDrift, fetchAdversarialResults, runAdversarialTests, fetchRetrainStatus, triggerRetrain } from '../api/client';
 import { RadarChart, Radar, PolarGrid, PolarAngleAxis, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from 'recharts';
 
 const METRIC_COLOR = { Accuracy: '#4A5D4F', Precision: '#2563EB', Recall: '#D97706', 'F1 Score': '#B91C1C' };
@@ -12,6 +12,9 @@ export default function MLMetricsPage() {
   const [advLoading, setAdvLoading] = useState(false);
   const [advStatus, setAdvStatus] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [retrain, setRetrain] = useState(null);
+  const [retrainBusy, setRetrainBusy] = useState(false);
+  const [retrainMsg, setRetrainMsg] = useState(null);
 
   useEffect(() => {
     Promise.all([
@@ -19,14 +22,30 @@ export default function MLMetricsPage() {
       fetchExplainability(),
       fetchModelDrift().catch(() => null),
       fetchAdversarialResults().catch(() => null),
-    ]).then(([m, s, d, a]) => {
+      fetchRetrainStatus().catch(() => null),
+    ]).then(([m, s, d, a, r]) => {
       setMetrics(m);
       setShap(s);
       setDrift(d);
       setAdversarial(a);
+      setRetrain(r);
       setLoading(false);
     }).catch(() => setLoading(false));
   }, []);
+
+  const handleRetrain = async () => {
+    setRetrainBusy(true);
+    setRetrainMsg(null);
+    try {
+      const r = await triggerRetrain();
+      setRetrainMsg({ type: 'success', msg: `Retrain queued (${r.mode}) — refresh in a few minutes` });
+      setTimeout(() => fetchRetrainStatus().then(setRetrain).catch(() => {}), 4000);
+    } catch (e) {
+      setRetrainMsg({ type: 'error', msg: e?.response?.data?.detail || 'Failed to queue retrain' });
+    }
+    setRetrainBusy(false);
+    setTimeout(() => setRetrainMsg(null), 8000);
+  };
 
   if (loading) return <div className="loading"><div className="spinner"/><div className="loading-text">Loading ML metrics...</div></div>;
 
@@ -108,6 +127,66 @@ export default function MLMetricsPage() {
       {drift && drift.recommendation && (
         <div style={{ marginBottom: 24, padding: '12px 18px', borderRadius: 'var(--radius-md)', background: drift.needs_retraining ? 'rgba(185,28,28,0.07)' : 'var(--bg-glass)', border: `1px solid ${drift.needs_retraining ? 'rgba(185,28,28,0.25)' : 'var(--border-mid)'}`, fontFamily: 'var(--font-mono)', fontSize: 11, color: drift.needs_retraining ? 'var(--accent-red)' : 'var(--text-primary)', backdropFilter: 'blur(8px)' }}>
           {drift.needs_retraining ? '\u26A0' : '\u2713'} {drift.recommendation}
+        </div>
+      )}
+
+      {/* \u2500\u2500 Closed-Loop Retraining \u2500\u2500 */}
+      {retrain && (
+        <div className="card mb-24" style={{ borderColor: retrain.would_retrain_now ? 'rgba(217,119,6,0.25)' : 'var(--border-light)' }}>
+          <div className="section-header flex-between">
+            <div className="section-title">Closed-Loop Retraining</div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {retrainMsg && (
+                <span style={{
+                  fontSize: 10, padding: '4px 10px', borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-mono)',
+                  background: retrainMsg.type === 'success' ? 'rgba(5,150,105,0.1)' : 'rgba(185,28,28,0.1)',
+                  color: retrainMsg.type === 'success' ? 'var(--accent-green)' : 'var(--accent-red)',
+                  border: `1px solid ${retrainMsg.type === 'success' ? 'rgba(5,150,105,0.25)' : 'rgba(185,28,28,0.25)'}`,
+                }}>{retrainMsg.msg}</span>
+              )}
+              <button className="btn btn-primary" style={{ fontSize: 10, padding: '6px 14px' }}
+                disabled={retrainBusy} onClick={handleRetrain}>
+                {retrainBusy ? 'QUEUEING...' : 'RETRAIN NOW'}
+              </button>
+            </div>
+          </div>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
+            The model automatically retrains on analyst feedback once <span style={{ color: 'var(--text-primary)' }}>{retrain.retrain_threshold}</span> new
+            labels accumulate (or drift FP rate exceeds threshold). Old artifacts are archived and the new model is
+            <span style={{ color: 'var(--accent-amber)' }}> rolled back automatically</span> if accuracy drops more than 5 points.
+          </div>
+          <div className="grid-4">
+            <div className="metric-card">
+              <div className="metric-label">Model Version</div>
+              <div className="metric-value cyan">v{retrain.model_version ?? 0}</div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Last Retrain</div>
+              <div className="metric-value" style={{ fontSize: 14 }}>
+                {retrain.last_retrain_at ? new Date(retrain.last_retrain_at).toLocaleString() : 'NEVER'}
+              </div>
+              {retrain.last_result && (
+                <div className="metric-delta" style={{ color: retrain.last_result === 'success' ? 'var(--accent-green)' : retrain.last_result === 'rolled_back' ? 'var(--accent-amber)' : 'var(--text-muted)' }}>
+                  last result: {retrain.last_result}
+                </div>
+              )}
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Feedback Since Retrain</div>
+              <div className="metric-value" style={{ color: retrain.feedback_since_last_retrain >= retrain.retrain_threshold ? 'var(--accent-amber)' : 'var(--text-primary)' }}>
+                {retrain.feedback_since_last_retrain} <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>/ {retrain.retrain_threshold}</span>
+              </div>
+              <div style={{ height: 4, background: 'var(--bg-elevated)', borderRadius: 2, marginTop: 8 }}>
+                <div style={{ width: `${Math.min(100, (retrain.feedback_since_last_retrain / (retrain.retrain_threshold || 1)) * 100)}%`, height: '100%', background: 'var(--accent-amber)', borderRadius: 2 }} />
+              </div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Auto-Retrain Status</div>
+              <div className="metric-value" style={{ fontSize: 14, color: retrain.would_retrain_now ? 'var(--accent-amber)' : 'var(--accent-green)' }}>
+                {retrain.would_retrain_now ? 'TRIGGER PENDING' : 'WAITING FOR FEEDBACK'}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

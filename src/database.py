@@ -218,7 +218,89 @@ class Database:
         self.engine = create_engine(db_url, echo=False, pool_pre_ping=True)
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine)
+
+        # Optional dedicated time-series database for high-volume log_events.
+        # Defaults to the main DATABASE_URL (single TimescaleDB instance).
+        ts_url = os.getenv("TIMESERIES_DATABASE_URL", "").strip()
+        if ts_url and ts_url != db_url:
+            self.ts_engine = create_engine(ts_url, echo=False, pool_pre_ping=True)
+            Base.metadata.create_all(self.ts_engine)
+            self.TsSession = sessionmaker(bind=self.ts_engine)
+        else:
+            self.ts_engine = self.engine
+            self.TsSession = self.Session
+
         self._migrate_tenant_columns()
+        self._setup_timescale()
+
+    def __getattr__(self, name):
+        # Subclasses (test doubles) that override __init__ never set the
+        # time-series attributes — fall back to the main engine/session.
+        if name == "TsSession":
+            return self.Session
+        if name == "ts_engine":
+            return self.engine
+        raise AttributeError(name)
+
+    def _setup_timescale(self):
+        """Convert log_events into a TimescaleDB hypertable (idempotent).
+
+        No-op when the server lacks the timescaledb extension (plain Postgres,
+        SQLite in tests). The ORM model keeps an id-only primary key — a
+        composite PK would break SQLite autoincrement in tests — but the DB
+        gets PRIMARY KEY (id, timestamp) because hypertable unique constraints
+        must include the partition column. The id sequence stays globally
+        unique, so ORM lookups by id remain correct.
+        """
+        from sqlalchemy import text
+        engine = self.ts_engine
+        if engine.dialect.name != "postgresql":
+            return
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("CREATE EXTENSION IF NOT EXISTS timescaledb"))
+                conn.commit()
+        except Exception:
+            return  # extension unavailable — plain Postgres, skip silently
+
+        try:
+            with engine.connect() as conn:
+                already = conn.execute(text(
+                    "SELECT 1 FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_name = 'log_events'"
+                )).fetchone()
+                if not already:
+                    conn.execute(text(
+                        "UPDATE log_events SET timestamp = NOW() WHERE timestamp IS NULL"))
+                    conn.execute(text(
+                        "ALTER TABLE log_events ALTER COLUMN timestamp SET NOT NULL"))
+                    conn.execute(text(
+                        "ALTER TABLE log_events DROP CONSTRAINT IF EXISTS log_events_pkey"))
+                    conn.execute(text(
+                        "ALTER TABLE log_events ADD PRIMARY KEY (id, timestamp)"))
+                    conn.execute(text(
+                        "SELECT create_hypertable('log_events', 'timestamp', "
+                        "if_not_exists => TRUE, migrate_data => TRUE)"))
+                    conn.commit()
+
+                compress_after = int(os.getenv("LOG_COMPRESSION_AFTER_DAYS", "7") or 7)
+                conn.execute(text(
+                    "ALTER TABLE log_events SET ("
+                    "timescaledb.compress, "
+                    "timescaledb.compress_segmentby = 'tenant_id, application_id', "
+                    "timescaledb.compress_orderby = 'timestamp DESC, id')"))
+                conn.execute(text(
+                    f"SELECT add_compression_policy('log_events', "
+                    f"INTERVAL '{compress_after} days', if_not_exists => TRUE)"))
+
+                retention_days = os.getenv("LOG_RETENTION_DAYS", "").strip()
+                if retention_days.isdigit() and int(retention_days) > 0:
+                    conn.execute(text(
+                        f"SELECT add_retention_policy('log_events', "
+                        f"INTERVAL '{int(retention_days)} days', if_not_exists => TRUE)"))
+                conn.commit()
+        except Exception as e:
+            print(f"[database] timescale setup skipped: {e}", flush=True)
 
     def _migrate_tenant_columns(self):
         from sqlalchemy import text, inspect
@@ -308,20 +390,34 @@ class Database:
         return query.filter(model.tenant_id == tenant_id)
 
     def insert_event(self, event_dict):
-        session = self.Session()
+        # LogEvent goes to the time-series engine; Incident (metadata) stays
+        # in the main DB. With the default single-DB setup both sessions are
+        # the same factory, so behavior is unchanged.
+        ts_session = self.TsSession()
         try:
             event = LogEvent(**event_dict)
-            session.add(event)
-            session.flush()
+            ts_session.add(event)
+            ts_session.flush()
+            event_id = event.id
+            event_ts = event.timestamp
+            ts_session.commit()
+        except Exception as e:
+            print(f"Error inserting event: {e}")
+            ts_session.rollback()
+            return None, None
+        finally:
+            ts_session.close()
 
-            incident_id = None
-            if event_dict.get('risk_score', 0) > 80:
+        incident_id = None
+        if event_dict.get('risk_score', 0) > 80:
+            session = self.Session()
+            try:
                 incident = Incident(
-                    log_event_id=event.id,
+                    log_event_id=event_id,
                     risk_score=event_dict['risk_score'],
                     user=event_dict.get('user', ''),
                     action=event_dict.get('action', ''),
-                    timestamp=event.timestamp,
+                    timestamp=event_ts,
                     attack_type=event_dict.get('attack_type', 'unknown'),
                     detected_at=datetime.utcnow(),
                     tenant_id=event_dict.get('tenant_id'),
@@ -330,18 +426,17 @@ class Database:
                 session.add(incident)
                 session.flush()
                 incident_id = incident.id
+                session.commit()
+            except Exception as e:
+                print(f"Error inserting incident: {e}")
+                session.rollback()
+            finally:
+                session.close()
 
-            session.commit()
-            return event.id, incident_id
-        except Exception as e:
-            print(f"Error inserting event: {e}")
-            session.rollback()
-            return None, None
-        finally:
-            session.close()
+        return event_id, incident_id
 
     def fetch_all_events(self, limit=500, tenant_id=None, user_role=None):
-        session = self.Session()
+        session = self.TsSession()
         try:
             query = session.query(LogEvent)
             query = self._apply_tenant_filter(query, LogEvent, tenant_id, user_role)
@@ -350,7 +445,7 @@ class Database:
             session.close()
 
     def fetch_events_paginated(self, page=1, limit=50, min_risk=0, tenant_id=None, user_role=None):
-        session = self.Session()
+        session = self.TsSession()
         try:
             query = session.query(LogEvent)
             query = self._apply_tenant_filter(query, LogEvent, tenant_id, user_role)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { fetchIncidents } from '../api/client';
+import { fetchIncidents, submitFeedback } from '../api/client';
 import { formatDateTime, getSeverity } from '../utils/helpers';
 import { RiskBadge, AttackTypeBadge, StatusBadge } from '../components/Badges';
 
@@ -59,7 +59,51 @@ function MitreTag({ attackType }) {
   );
 }
 
-function IncidentCard({ inc, onClick }) {
+function FeedbackButtons({ inc, feedback, onFeedback }) {
+  const state = feedback[inc.id]; // undefined | 'pending' | 'false_positive' | 'confirmed_threat' | 'error'
+  if (state === 'false_positive' || state === 'confirmed_threat') {
+    return (
+      <span style={{
+        fontFamily: 'var(--font-mono)', fontSize: 9, padding: '4px 10px',
+        borderRadius: 'var(--radius-sm)', letterSpacing: '0.06em',
+        background: state === 'false_positive' ? 'rgba(217,119,6,0.08)' : 'rgba(5,150,105,0.08)',
+        border: `1px solid ${state === 'false_positive' ? 'rgba(217,119,6,0.25)' : 'rgba(5,150,105,0.25)'}`,
+        color: state === 'false_positive' ? 'var(--accent-amber)' : 'var(--accent-green)',
+      }}>
+        ✓ {state === 'false_positive' ? 'MARKED FALSE POSITIVE' : 'THREAT CONFIRMED'}
+      </span>
+    );
+  }
+  const btnStyle = (color, border, bg) => ({
+    padding: '4px 10px', borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-mono)',
+    fontSize: 9, letterSpacing: '0.06em', cursor: state === 'pending' ? 'wait' : 'pointer',
+    border: `1px solid ${border}`, background: bg, color,
+    opacity: state === 'pending' ? 0.5 : 1, transition: 'all 0.2s',
+  });
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <button
+        disabled={state === 'pending'}
+        style={btnStyle('var(--accent-amber)', 'rgba(217,119,6,0.3)', 'rgba(217,119,6,0.06)')}
+        onClick={e => { e.stopPropagation(); onFeedback(inc.id, 'false_positive'); }}
+      >
+        FALSE POSITIVE
+      </button>
+      <button
+        disabled={state === 'pending'}
+        style={btnStyle('var(--accent-red)', 'rgba(185,28,28,0.3)', 'rgba(185,28,28,0.06)')}
+        onClick={e => { e.stopPropagation(); onFeedback(inc.id, 'confirmed_threat'); }}
+      >
+        CONFIRM THREAT
+      </button>
+      {state === 'error' && (
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--accent-red)' }}>retry?</span>
+      )}
+    </div>
+  );
+}
+
+function IncidentCard({ inc, onClick, feedback, onFeedback }) {
   const sev = getSeverity(inc.risk_score);
   const accentColor = sev === 'critical' ? 'var(--accent-red)' : sev === 'high' ? 'var(--accent-amber)' : sev === 'medium' ? 'var(--accent-amber)' : 'var(--accent)';
   const accentRaw = sev === 'critical' ? '#B91C1C' : sev === 'high' ? '#D97706' : sev === 'medium' ? '#D97706' : '#4A5D4F';
@@ -113,6 +157,11 @@ function IncidentCard({ inc, onClick }) {
 
       <RiskBar score={inc.risk_score} />
 
+      {/* Analyst feedback — feeds the closed-loop retraining pipeline */}
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border-dim)' }}>
+        <FeedbackButtons inc={inc} feedback={feedback} onFeedback={onFeedback} />
+      </div>
+
       {/* Hover arrow indicator */}
       {hovered && (
         <div style={{ position: 'absolute', bottom: 14, right: 16, color: accentColor, fontSize: 12, fontFamily: 'var(--font-mono)', opacity: 0.7 }}>→</div>
@@ -128,7 +177,18 @@ export default function IncidentsPage() {
   const [search, setSearch] = useState('');
   const [view, setView] = useState('grid');
   const [sortBy, setSortBy] = useState('risk'); // risk | time
+  const [feedback, setFeedback] = useState({});
   const navigate = useNavigate();
+
+  const handleFeedback = async (incidentId, label) => {
+    setFeedback(f => ({ ...f, [incidentId]: 'pending' }));
+    try {
+      await submitFeedback(incidentId, label);
+      setFeedback(f => ({ ...f, [incidentId]: label }));
+    } catch {
+      setFeedback(f => ({ ...f, [incidentId]: 'error' }));
+    }
+  };
 
   const load = async () => {
     try {
@@ -244,7 +304,8 @@ export default function IncidentsPage() {
       ) : view === 'grid' ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
           {filtered.map(inc => (
-            <IncidentCard key={inc.id} inc={inc} onClick={() => navigate(`/incidents/${inc.id}`)} />
+            <IncidentCard key={inc.id} inc={inc} onClick={() => navigate(`/incidents/${inc.id}`)}
+              feedback={feedback} onFeedback={handleFeedback} />
           ))}
         </div>
       ) : (
@@ -252,7 +313,7 @@ export default function IncidentsPage() {
           <table className="data-table">
             <thead>
               <tr>
-                {['ID','Time','User','Action','Attack Type','MITRE','Risk','Status'].map(h => <th key={h}>{h}</th>)}
+                {['ID','Time','User','Action','Attack Type','MITRE','Risk','Status','Feedback'].map(h => <th key={h}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -275,6 +336,9 @@ export default function IncidentsPage() {
                     </td>
                     <td style={{ minWidth: 120 }}><RiskBar score={inc.risk_score} /></td>
                     <td><StatusBadge status={inc.status} /></td>
+                    <td onClick={e => e.stopPropagation()}>
+                      <FeedbackButtons inc={inc} feedback={feedback} onFeedback={handleFeedback} />
+                    </td>
                   </tr>
                 );
               })}

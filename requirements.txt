@@ -26,3 +26,4 @@ aiokafka>=0.10
 neo4j>=5.0
 taxii2-client>=2.3
 stix2>=3.0
+fakeredis>=2.20

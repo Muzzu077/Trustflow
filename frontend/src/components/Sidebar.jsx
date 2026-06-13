@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, AppWindow, AlertTriangle, Network, Globe,
   Key, Code, Bell, Workflow, Zap, Play,
-  BarChart3, FlaskConical, ShieldCheck, Users, Shield
+  BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X
 } from 'lucide-react';
 
 const NAV = [
@@ -72,11 +72,15 @@ export default function Sidebar({ role = 'user' }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [time, setTime] = useState(new Date());
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // Close the off-canvas sidebar after navigating on mobile
+  useEffect(() => { setOpen(false); }, [location.pathname]);
 
   const timeStr = time.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -86,7 +90,16 @@ export default function Sidebar({ role = 'user' }) {
   const admin    = visible.filter(n => n.group === 'admin');
 
   return (
-    <aside className="sidebar">
+    <>
+    <button
+      className="sidebar-toggle"
+      aria-label={open ? 'Close navigation' : 'Open navigation'}
+      onClick={() => setOpen(o => !o)}
+    >
+      {open ? <X size={18} /> : <Menu size={18} />}
+    </button>
+    <div className={`sidebar-overlay ${open ? 'visible' : ''}`} onClick={() => setOpen(false)} />
+    <aside className={`sidebar ${open ? 'open' : ''}`}>
       {/* Logo */}
       <div className="sidebar-logo">
         <div className="logo-icon">
@@ -135,5 +148,6 @@ export default function Sidebar({ role = 'user' }) {
         </div>
       </div>
     </aside>
+    </>
   );
 }

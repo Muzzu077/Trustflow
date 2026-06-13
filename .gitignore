@@ -19,6 +19,10 @@ data/analyst_feedback.jsonl
 data/model_drift.json
 data/adversarial_results.json
 data/osint_feeds_cache.json
+data/retrain_status.json
+data/labeled_logs_merged.csv
+data/model_archive/
+data/.retrain.lock
 .venv/
 .claude/
 dvwa-stack/.env

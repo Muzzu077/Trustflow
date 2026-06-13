@@ -17,9 +17,43 @@ Step types:
     - delay               params: {seconds: int}  (capped at 5s in-line)
 """
 import json
+import ipaddress
+import socket
 import time
 from datetime import datetime
+from urllib.parse import urlparse
 import requests
+
+
+def _is_url_allowed(url: str) -> tuple:
+    """SSRF guard for webhook steps. Returns (allowed, reason).
+
+    Rejects non-http(s) schemes and any URL whose host resolves to a
+    private, loopback, link-local, reserved, or multicast address
+    (covers 127.0.0.1, RFC1918 ranges, and cloud metadata 169.254.169.254).
+    """
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False, "invalid url"
+    if parsed.scheme not in ("http", "https"):
+        return False, f"blocked scheme: {parsed.scheme or 'none'}"
+    host = parsed.hostname
+    if not host:
+        return False, "missing host"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except Exception:
+        return False, f"unresolvable host: {host}"
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if (addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+            return False, f"blocked private address: {addr}"
+    return True, "ok"
 
 
 def _csv_to_list(s: str) -> list:
@@ -76,6 +110,9 @@ def _exec_step(step: dict, event: dict, incident_id: int, db, prefs) -> dict:
             url = params.get("url", "")
             if not url:
                 return _result(stype, False, "missing url", t0)
+            allowed, reason = _is_url_allowed(url)
+            if not allowed:
+                return _result(stype, False, f"blocked: {reason}", t0)
             method = (params.get("method") or "POST").upper()
             headers = params.get("headers") or {"Content-Type": "application/json"}
             template = params.get("body_template")
@@ -88,7 +125,8 @@ def _exec_step(step: dict, event: dict, incident_id: int, db, prefs) -> dict:
             else:
                 body = json.dumps({"event": event, "incident_id": incident_id})
             try:
-                r = requests.request(method, url, data=body, headers=headers, timeout=5)
+                r = requests.request(method, url, data=body, headers=headers,
+                                     timeout=5, allow_redirects=False)
                 return _result(stype, r.status_code < 400, f"HTTP {r.status_code}", t0)
             except Exception as e:
                 return _result(stype, False, str(e), t0)

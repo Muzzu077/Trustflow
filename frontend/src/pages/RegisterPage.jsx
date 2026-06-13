@@ -25,8 +25,8 @@ export default function RegisterPage({ onRegister }) {
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+      setError('Password must be at least 8 characters and include a letter and a digit');
       setShake(true);
       setTimeout(() => setShake(false), 600);
       return;

@@ -216,6 +216,13 @@ export const submitFeedback = (incidentId, label, analyst = 'Admin') =>
 export const fetchFeedbackStats = () => api.get('/feedback/stats').then(r => r.data);
 export const fetchModelDrift = () => api.get('/model/drift').then(r => r.data);
 
+// Closed-Loop Retraining
+export const fetchRetrainStatus = () => api.get('/ml/retrain/status').then(r => r.data);
+export const triggerRetrain = () => api.post('/ml/retrain').then(r => r.data);
+
+// Ingest Queue Health
+export const fetchQueueStatus = () => api.get('/ingest/queue-status').then(r => r.data);
+
 // Adversarial Testing
 export const fetchAdversarialResults = () => api.get('/adversarial/results').then(r => r.data);
 export const runAdversarialTests = () => api.post('/adversarial/run').then(r => r.data);

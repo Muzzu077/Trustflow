@@ -103,20 +103,34 @@ def train_xgboost(data_path: str = None) -> dict:
 
 
 _XGB_MODEL_CACHE = None
+_XGB_MODEL_MTIME = 0.0
 
 
 def load_xgboost():
-    """Load XGBoost model from disk. Returns model or None. Cached in memory."""
-    global _XGB_MODEL_CACHE
-    if _XGB_MODEL_CACHE is not None:
+    """Load XGBoost model from disk. Returns model or None.
+
+    Cached in memory, but reloaded when the artifact mtime changes so
+    retrained models on the shared ./data volume take effect without a
+    process restart.
+    """
+    global _XGB_MODEL_CACHE, _XGB_MODEL_MTIME
+
+    if not os.path.exists(ML_XGB_MODEL_PATH):
+        return None
+    try:
+        mtime = os.path.getmtime(ML_XGB_MODEL_PATH)
+    except OSError:
+        return None
+
+    if _XGB_MODEL_CACHE is not None and mtime == _XGB_MODEL_MTIME:
         return _XGB_MODEL_CACHE
 
-    if os.path.exists(ML_XGB_MODEL_PATH):
-        try:
-            _XGB_MODEL_CACHE = joblib.load(ML_XGB_MODEL_PATH)
-            return _XGB_MODEL_CACHE
-        except Exception as e:
-            print(f"⚠️ Failed to load XGBoost: {e}")
+    try:
+        _XGB_MODEL_CACHE = joblib.load(ML_XGB_MODEL_PATH)
+        _XGB_MODEL_MTIME = mtime
+        return _XGB_MODEL_CACHE
+    except Exception as e:
+        print(f"⚠️ Failed to load XGBoost: {e}")
     return None
 
 

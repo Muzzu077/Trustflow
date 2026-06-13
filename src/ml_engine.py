@@ -182,21 +182,36 @@ def train_ml_engine(data_path: str = os.path.join(_PROJECT_ROOT, "data", "labele
 
 _ML_MODEL_CACHE = None
 _ML_ENCODERS_CACHE = None
+_ML_MODEL_MTIME = 0.0
 
 
 def load_ml_engine():
-    """Load the trained ML model and encoders. Returns (model, encoders) or (None, None). Cached in memory."""
-    global _ML_MODEL_CACHE, _ML_ENCODERS_CACHE
-    if _ML_MODEL_CACHE is not None and _ML_ENCODERS_CACHE is not None:
+    """Load the trained ML model and encoders. Returns (model, encoders) or (None, None).
+
+    Cached in memory, but reloaded when the artifact mtime changes — the
+    retraining worker writes new artifacts to the shared ./data volume and
+    the api/ingestion processes must pick them up without a restart.
+    """
+    global _ML_MODEL_CACHE, _ML_ENCODERS_CACHE, _ML_MODEL_MTIME
+
+    if not (os.path.exists(ML_MODEL_PATH) and os.path.exists(ML_ENCODERS_PATH)):
+        return None, None
+
+    try:
+        mtime = os.path.getmtime(ML_MODEL_PATH)
+    except OSError:
+        return None, None
+
+    if _ML_MODEL_CACHE is not None and _ML_ENCODERS_CACHE is not None and mtime == _ML_MODEL_MTIME:
         return _ML_MODEL_CACHE, _ML_ENCODERS_CACHE
 
-    if os.path.exists(ML_MODEL_PATH) and os.path.exists(ML_ENCODERS_PATH):
-        try:
-            _ML_MODEL_CACHE = joblib.load(ML_MODEL_PATH)
-            _ML_ENCODERS_CACHE = joblib.load(ML_ENCODERS_PATH)
-            return _ML_MODEL_CACHE, _ML_ENCODERS_CACHE
-        except Exception as e:
-            print(f"⚠️ Error loading ML engine: {e}")
+    try:
+        _ML_MODEL_CACHE = joblib.load(ML_MODEL_PATH)
+        _ML_ENCODERS_CACHE = joblib.load(ML_ENCODERS_PATH)
+        _ML_MODEL_MTIME = mtime
+        return _ML_MODEL_CACHE, _ML_ENCODERS_CACHE
+    except Exception as e:
+        print(f"⚠️ Error loading ML engine: {e}")
     return None, None
 
 

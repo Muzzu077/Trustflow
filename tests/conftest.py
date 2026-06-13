@@ -37,6 +37,20 @@ class TestDatabase(Database):
         pass  # Not needed — tables created from scratch
 
 
+@pytest.fixture(autouse=True)
+def _isolate_from_real_redis(monkeypatch):
+    """Simulate 'Redis unavailable' for every test so a locally running Redis
+    (e.g. the docker compose stack) can't leak state into the suite — auth
+    rate-limit counters would otherwise persist across runs and 429 registers,
+    and ingest would take the async 202 path instead of the sync fallback.
+    Tests that need Redis behavior patch their own fakes on top of this."""
+    import src.redis_cache as redis_cache
+    import src.ingest_queue as ingest_queue
+    monkeypatch.setattr(redis_cache, "_get_client", lambda: None)
+    monkeypatch.setattr(redis_cache, "incr_with_window", lambda key, window: 0)
+    monkeypatch.setattr(ingest_queue, "get_client", lambda: None)
+
+
 @pytest.fixture()
 def test_db(monkeypatch):
     """Provide a fresh in-memory Database instance and monkeypatch the global `db`."""
