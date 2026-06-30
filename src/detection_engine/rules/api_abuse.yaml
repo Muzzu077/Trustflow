@@ -1,0 +1,29 @@
+id: rule_api_abuse
+name: API Abuse / Privilege Escalation
+description: Matches PUT/PATCH/POST requests targeting critical configuration or permission changes.
+severity: HIGH
+attack_type: api_abuse
+mitre_technique: T1548
+conditions:
+  - field: action
+    operator: regex
+    patterns:
+      - "^PUT$"
+      - "^PATCH$"
+      - "^POST$"
+  - field: resource
+    operator: regex
+    patterns:
+      - "/admin/config"
+      - "/api/users/role"
+      - "/admin/users/role"
+      - "/api/admin"
+      - "/admin/settings"
+      - "/sudo"
+      - "/api/permissions"
+      - "/admin/promote"
+      - "/api/role"
+      - "/users/role"
+      - "/change.?role"
+      - "/elevate"
+      - "/api/users/admin"

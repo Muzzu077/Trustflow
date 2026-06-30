@@ -16,15 +16,28 @@ export function getSeverityColor(severity) {
   return map[severity] || '#a0a0a0';
 }
 
+export function parseDate(ts) {
+  if (!ts) return null;
+  if (ts instanceof Date) return ts;
+  let dateStr = ts;
+  if (typeof ts === 'string' && !ts.endsWith('Z') && !ts.includes('+') && !/-\d{2}:\d{2}$/.test(ts)) {
+    dateStr = ts.includes(' ') ? ts.replace(' ', 'T') + 'Z' : ts + 'Z';
+  }
+  const parsed = new Date(dateStr);
+  return isNaN(parsed.getTime()) ? new Date(ts) : parsed;
+}
+
 export function formatTime(ts) {
   if (!ts) return '--';
-  const d = new Date(ts);
+  const d = parseDate(ts);
+  if (!d) return '--';
   return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export function formatDate(ts) {
   if (!ts) return '--';
-  const d = new Date(ts);
+  const d = parseDate(ts);
+  if (!d) return '--';
   return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
 

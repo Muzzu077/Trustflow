@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchTimeline } from '../api/client';
-import { getSeverity } from '../utils/helpers';
+import { getSeverity, parseDate } from '../utils/helpers';
 
 const ATK_COLORS = {
   brute_force: '#C2410C',
@@ -12,8 +12,9 @@ const ATK_COLORS = {
 };
 
 function formatTime(ts) {
-  if (!ts) return '--:--:--';
-  return new Date(ts).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const d = parseDate(ts);
+  if (!d) return '--:--:--';
+  return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export default function AttackTimeline({ incidentId }) {

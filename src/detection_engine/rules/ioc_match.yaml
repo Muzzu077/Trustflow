@@ -1,0 +1,13 @@
+id: rule_ioc_match
+name: Malicious IOC Match
+description: Matches traffic originating from known malicious Indicators of Compromise (e.g. known attacker IPs).
+severity: CRITICAL
+attack_type: ioc_match
+mitre_technique: T1133
+conditions:
+  - field: ip
+    operator: regex
+    patterns:
+      - "185\\.220\\.101\\.3"
+      - "45\\.33\\.22\\.11"
+      - "182\\.21\\.4\\.9"

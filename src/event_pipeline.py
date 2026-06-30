@@ -17,14 +17,20 @@ from datetime import datetime, timedelta
 from urllib.parse import unquote as _url_decode
 
 from src.ueba import analyze_event_ueba
-from utils.gemini_client import generate_security_summary
 from utils.alert_dispatcher import dispatch_alert, dispatch_alert_for_user
+from src.detection_engine import RuleEngine
+from src.risk_scoring import get_anomaly_score, calculate_risk_score
+from src.threat_intel_correlation import correlate_threat_intel
+from src.ai_security_analyst import AISecurityAnalyst
 
 
 def _get_db():
     """Resolve the global db dynamically so test monkeypatching works."""
     from src import database as _database
     return _database.db
+
+_rule_engine = RuleEngine()
+_ai_analyst = AISecurityAnalyst()
 
 
 def _parse_sdk_timestamp(ts_str: str):
@@ -314,12 +320,6 @@ def _ml_verdict_override(analysis: dict, ev: dict, ts) -> dict:
     return analysis
 
 
-# Risk-tier clamps so UEBA boosts don't cross severity tier boundaries
-_MEDIUM_ATTACKS = {"xss", "directory_traversal", "ssrf", "port_scan"}
-_HIGH_ATTACKS = {"sql_injection", "command_injection", "malware_upload",
-                 "data_exfiltration", "privilege_escalation", "brute_force"}
-
-
 def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
     """Run the full ingestion pipeline for one SDK event.
 
@@ -328,38 +328,66 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
     the event was not stored; the caller is responsible for broadcasting it.
     """
     status_normalized = _map_http_status(ev.get("status", ""))
-    analysis = _analyze_sdk_event(ev.get("action", ""), status_normalized,
-                                  ev.get("resource", ""), ev.get("ip", ""), db=db)
     ts = _parse_sdk_timestamp(ev.get("timestamp", ""))
     country = _ip_to_country(ev.get("ip", ""))
-    analysis = _ml_verdict_override(analysis, ev, ts)
-    risk = analysis["risk_score"]
 
-    # UEBA analysis — build user profiles and detect anomalies
-    try:
-        ueba_event = {
-            "user": ev.get("user") or "anonymous",
-            "ip": ev.get("ip") or "unknown",
-            "country": country,
-            "action": ev.get("action") or "unknown",
-            "resource": ev.get("resource") or "/",
-            "hour": ts.hour if ts else 0,
-            "timestamp": ts.isoformat() if ts else "",
-        }
-        ueba_anomalies = analyze_event_ueba(ueba_event)
-        for anomaly in ueba_anomalies:
-            risk = min(100, risk + anomaly.get("risk_boost", 0))
-    except Exception:
-        pass
+    # 1. Evaluate Rule Engine
+    rules_triggered = _rule_engine.evaluate(ev, db)
+    severity_map = {"CRITICAL": 100.0, "HIGH": 75.0, "MEDIUM": 50.0, "LOW": 25.0}
+    if rules_triggered:
+        # Sort by severity descending to pick the highest one
+        rules_triggered.sort(key=lambda r: severity_map.get(r["severity"], 0.0), reverse=True)
+        highest_rule = rules_triggered[0]
+        rule_score = severity_map.get(highest_rule["severity"], 0.0)
+        attack_type = highest_rule["attack_type"]
+        explanation = highest_rule["explanation"]
+        mitre_technique = highest_rule["mitre_technique"]
+    else:
+        rule_score = 0.0
+        attack_type = "normal"
+        explanation = f"SDK event from {ev.get('ip', 'unknown')} — {ev.get('action', 'unknown')} {ev.get('resource', '/')}"
+        mitre_technique = ""
 
-    # Clamp risk to severity tier so UEBA boosts don't cross tier boundaries
-    atype = analysis["attack_type"]
-    if atype == "normal":
-        risk = min(risk, 30.0)
-    elif atype in _MEDIUM_ATTACKS:
-        risk = max(31.0, min(risk, 65.0))
-    elif atype in _HIGH_ATTACKS:
-        risk = max(66.0, risk)
+    # 2. Evaluate Anomaly Score (Isolation Forest + Autoencoder + UEBA)
+    anomaly_score = get_anomaly_score(ev, db)
+
+    # 3. Evaluate Threat Intelligence Correlation
+    ti_res = correlate_threat_intel(ip=ev.get("ip"), db=db)
+    threat_intel_score = ti_res["threat_score"]
+    threat_intel_reason = ti_res["reason"]
+    if ti_res["is_malicious"] and attack_type == "normal":
+        # Force threat classification to ioc_match if it was normal but marked malicious in feeds
+        attack_type = "ioc_match"
+        rule_score = 75.0 # Elevate rule score component
+        explanation = f"Malicious IOC match: {threat_intel_reason}"
+
+    # 4. Integrate Asset Criticality
+    asset_info = None
+    criticality_boost = 0.0
+    if ev.get("ip") and ev.get("ip") not in ("unknown", "127.0.0.1", "::1"):
+        try:
+            asset = db.get_asset_by_ip(ev.get("ip"), tenant_id=tenant_id)
+            if asset:
+                asset_info = {
+                    "hostname": asset.hostname,
+                    "criticality": asset.criticality,
+                    "owner": asset.owner,
+                    "environment": asset.environment
+                }
+                crit_lower = asset.criticality.lower()
+                if crit_lower == "critical":
+                     criticality_boost = 20.0
+                elif crit_lower == "high":
+                     criticality_boost = 10.0
+                elif crit_lower == "low":
+                     criticality_boost = -10.0
+        except Exception:
+            pass
+
+    # 5. Calculate Pre-LLM Combined Risk Score
+    # Risk Score = 40% Rule Engine + 20% Anomaly Detection + 20% Threat Intel + 20% LLM Reasoning
+    risk = calculate_risk_score(rule_score, anomaly_score, threat_intel_score, llm_reasoning_score=0.0)
+    risk = max(1.0, min(100.0, risk + criticality_boost))
 
     event_dict = {
         "timestamp": ts,
@@ -369,17 +397,17 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
         "action": ev.get("action") or "unknown",
         "status": status_normalized,
         "resource": ev.get("resource") or "/",
-        "anomaly_score": 0.0,
+        "anomaly_score": anomaly_score,
         "risk_score": risk,
         "time_risk": 0.0,
         "role_risk": 0.0,
         "resource_risk": 0.0,
-        "explanation": analysis["explanation"],
-        "attack_type": analysis["attack_type"],
-        "ml_confidence": analysis["ml_confidence"],
+        "explanation": explanation,
+        "attack_type": attack_type,
+        "ml_confidence": 0.85 if attack_type != "normal" else 0.0,
         "country": country,
-        "threat_intel_score": 0.0,
-        "threat_intel_reason": "",
+        "threat_intel_score": threat_intel_score,
+        "threat_intel_reason": threat_intel_reason,
         "response_actions": "",
         "tenant_id": tenant_id,
         "application_id": application_id,
@@ -419,11 +447,54 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
             pass
 
     if incident_id:
-        # Generate AI summary for high-risk incidents
+        # Get recent event history for this user
+        history = []
         try:
-            ai_summary = generate_security_summary(event_dict)
-            if ai_summary:
-                db.update_incident_note(incident_id, ai_summary, tenant_id=tenant_id)
+            history_events = db.fetch_all_events(limit=10, tenant_id=tenant_id)
+            history = [{
+                "timestamp": e.timestamp.isoformat() if hasattr(e.timestamp, 'isoformat') else str(e.timestamp),
+                "user": e.user,
+                "ip": e.ip,
+                "action": e.action,
+                "resource": e.resource,
+                "status": e.status,
+                "risk_score": e.risk_score
+            } for e in history_events if e.user == event_dict["user"]]
+        except Exception:
+            pass
+
+        # Generate Tier-3 AI Reasoning
+        try:
+            incident_details = {
+                "id": incident_id,
+                "attack_type": attack_type,
+                "risk_score": risk,
+                "ip": event_dict["ip"],
+                "user": event_dict["user"],
+                "action": event_dict["action"],
+                "resource": event_dict["resource"],
+                "explanation": explanation
+            }
+            analysis = _ai_analyst.analyze_incident(incident_details, event_history=history, asset_info=asset_info)
+            
+            # Format the note as markdown
+            formatted_note = f"""### AI Security Analyst Brief
+
+**SOC Summary:** {analysis.get('soc_summary')}
+
+**Root Cause Analysis:** {analysis.get('root_cause')}
+
+**Attack Timeline:** {analysis.get('timeline')}
+
+**Immediate Containment & Mitigation:** {analysis.get('mitigation')}
+"""
+            db.update_incident_note(incident_id, formatted_note, tenant_id=tenant_id)
+            
+            # Calculate final risk score with LLM reasoning score (20%)
+            reasoning_score = analysis.get('reasoning_score', 50.0)
+            final_risk = calculate_risk_score(rule_score, anomaly_score, threat_intel_score, reasoning_score)
+            final_risk = max(1.0, min(100.0, final_risk + criticality_boost))
+            db.update_incident_risk_score(incident_id, final_risk, tenant_id=tenant_id)
         except Exception:
             pass
         # SOAR Auto-Response — sets responded_at for MTTD/MTTR metrics

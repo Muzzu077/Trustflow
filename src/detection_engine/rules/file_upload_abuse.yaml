@@ -1,0 +1,20 @@
+id: rule_file_upload_abuse
+name: File Upload Abuse
+description: Matches uploads or requests to executable/backdoor scripts (e.g. .php, .exe, webshells).
+severity: HIGH
+attack_type: file_upload_abuse
+mitre_technique: T1204
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "upload.*\\.php"
+      - "\\.jsp$"
+      - "\\.asp$"
+      - "\\.exe$"
+      - "webshell"
+      - "c99\\.php"
+      - "r57\\.php"
+      - "shell\\.(php|jsp|asp)"
+      - "cmd\\.(php|jsp)"
+      - "backdoor"

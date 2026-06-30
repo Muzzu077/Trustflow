@@ -1,0 +1,16 @@
+id: rule_suspicious_user_agent
+name: Suspicious Client User Agent
+description: Detects traffic from common automated scanning toolkits (e.g. sqlmap, nikto, hydra, nmap).
+severity: HIGH
+attack_type: suspicious_user_agent
+mitre_technique: T1589
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "sqlmap"
+      - "nikto"
+      - "nmap"
+      - "hydra"
+      - "gobuster"
+      - "dirbuster"

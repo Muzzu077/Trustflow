@@ -1,0 +1,19 @@
+id: rule_sqli
+name: SQL Injection Detection
+description: Matches common SQL injection patterns (e.g. UNION SELECT, OR 1=1) in the request path or parameters.
+severity: CRITICAL
+attack_type: sql_injection
+mitre_technique: T1190
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "['\"].*OR.*['\"]"
+      - "UNION\\s+SELECT"
+      - "--\\s*$"
+      - "1\\s*=\\s*1"
+      - "DROP\\s+TABLE"
+      - ";\\s*DELETE"
+      - ";\\s*INSERT"
+      - "SLEEP\\("
+      - "BENCHMARK\\("

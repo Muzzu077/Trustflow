@@ -1,0 +1,22 @@
+id: rule_edr_suspicious_parent
+name: Suspicious Parent Process Chain
+description: Detects Microsoft Office applications launching scripting processes or command line executors.
+severity: CRITICAL
+attack_type: suspicious_process
+mitre_technique: T1204.002
+conditions:
+  - field: parent_process
+    operator: regex
+    patterns:
+      - "winword\\.exe"
+      - "excel\\.exe"
+      - "powerpnt\\.exe"
+      - "outlook\\.exe"
+  - field: process_name
+    operator: regex
+    patterns:
+      - "powershell\\.exe"
+      - "cmd\\.exe"
+      - "wscript\\.exe"
+      - "cscript\\.exe"
+      - "mshta\\.exe"

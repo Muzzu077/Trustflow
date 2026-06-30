@@ -76,6 +76,16 @@ def create_refresh_token(user_id: int) -> str:
         session.close()
     return token
 
+def create_mfa_token(user_id: int) -> str:
+    payload = {
+        "sub": str(user_id),
+        "type": "mfa_pending",
+        "exp": datetime.utcnow() + timedelta(minutes=5),
+        "iat": datetime.utcnow(),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
 
 def decode_token(token: str) -> dict:
     try:

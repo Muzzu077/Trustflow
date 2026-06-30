@@ -1,0 +1,15 @@
+id: rule_edr_ransomware
+name: Ransomware Indicator Detected
+description: Detects process behavior commonly associated with ransomware, such as deleting volume shadow copies or disabling recovery paths.
+severity: CRITICAL
+attack_type: malware_upload
+mitre_technique: T1490
+conditions:
+  - field: command_line
+    operator: regex
+    patterns:
+      - "vssadmin.*delete.*shadows"
+      - "wmic.*shadowcopy.*delete"
+      - "wbadmin.*delete.*catalog"
+      - "bcdedit.*recoveryenabled.*no"
+      - "cipher\\s+/w"

@@ -35,16 +35,17 @@ from fastapi import (  # noqa: E402
     Request,
     Response,
     UploadFile,
+    Form,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from src.database import db, User, ApiKey, Application, NotificationPreference, Playbook, LogEvent  # noqa: E402
+from src.database import db, User, ApiKey, Application, NotificationPreference, Playbook, LogEvent, Asset, Vulnerability, Case, CaseComment, AuditLog  # noqa: E402
 from src.auth import (  # noqa: E402
     hash_password, verify_password,
-    create_access_token, create_refresh_token,
+    create_access_token, create_refresh_token, create_mfa_token, decode_token,
     get_current_user, revoke_refresh_token, validate_refresh_token,
     require_admin,
 )
@@ -398,6 +399,56 @@ class LoginRequest(BaseModel):
     email: str
     password: str
 
+class MfaVerifyRequest(BaseModel):
+    code: str
+
+class MfaLoginRequest(BaseModel):
+    mfa_token: str
+    code: str
+
+class EdrEventSchema(BaseModel):
+    hostname: str
+    username: str
+    timestamp: str
+    process_name: str
+    parent_process: str
+    command_line: str
+    pid: int
+    sha256: str
+    network_connections: Optional[list] = []
+    event_type: str
+
+class EdrBatch(BaseModel):
+    events: List[EdrEventSchema]
+
+class AssetCreateRequest(BaseModel):
+    hostname: str
+    ip_address: str
+    owner: Optional[str] = "Unknown"
+    environment: Optional[str] = "Production"
+    criticality: Optional[str] = "Medium"
+    asset_type: Optional[str] = "server"
+    tags: Optional[str] = ""
+
+class CaseCreateRequest(BaseModel):
+    title: str
+    description: Optional[str] = ""
+    severity: Optional[str] = "Medium"
+    assigned_to: Optional[str] = "Unassigned"
+
+class CaseUpdateRequest(BaseModel):
+    status: Optional[str] = None
+    assigned_to: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    attachments: Optional[str] = None
+
+class CommentCreateRequest(BaseModel):
+    comment: str
+
+class CopilotChatRequest(BaseModel):
+    message: str
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 
@@ -628,6 +679,19 @@ async def auth_login(body: LoginRequest, request: Request):
         )
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
+    if user.mfa_enabled:
+        mfa_token = create_mfa_token(user.id)
+        await _log_auth_event(
+            email=body.email, ip=ip, action="login_mfa_pending",
+            resource="/api/auth/login", status="success",
+            tenant_id=user.id,
+            detail=f"Successful password verify, MFA pending: {body.email}",
+        )
+        return {
+            "mfa_required": True,
+            "mfa_token": mfa_token
+        }
+
     access_token = create_access_token(user.id, user.email)
     refresh_token = create_refresh_token(user.id)
 
@@ -639,6 +703,119 @@ async def auth_login(body: LoginRequest, request: Request):
         detail=f"Successful login: {body.email}",
     )
 
+    return {
+        "user": serialize_user(user),
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+    }
+
+@app.post("/api/auth/mfa/setup")
+async def mfa_setup(current_user: User = Depends(get_current_user)):
+    import pyotp
+    import qrcode
+    import io
+    import base64
+    
+    secret = pyotp.random_base32()
+    totp = pyotp.TOTP(secret)
+    prov_url = totp.provisioning_uri(name=current_user.email, issuer_name="TrustFlow")
+    
+    qr = qrcode.QRCode(version=1, box_size=10, border=5)
+    qr.add_data(prov_url)
+    qr.make(fit=True)
+    
+    img = qr.make_image(fill_color="black", back_color="white")
+    buffered = io.BytesIO()
+    img.save(buffered, format="PNG")
+    qr_base64 = base64.b64encode(buffered.getvalue()).decode()
+    qr_uri = f"data:image/png;base64,{qr_base64}"
+    
+    db.update_user_mfa(current_user.id, mfa_enabled=False, mfa_secret=secret)
+    
+    return {
+        "secret": secret,
+        "qr_code": qr_uri
+    }
+
+@app.post("/api/auth/mfa/verify")
+async def mfa_verify(body: MfaVerifyRequest, current_user: User = Depends(get_current_user)):
+    import pyotp
+    user = db.get_user_by_id(current_user.id)
+    if not user or not user.mfa_secret:
+        raise HTTPException(status_code=400, detail="MFA setup has not been initiated")
+        
+    totp = pyotp.TOTP(user.mfa_secret)
+    if not totp.verify(body.code):
+        raise HTTPException(status_code=400, detail="Invalid verification code")
+        
+    import secrets
+    backup_list = [secrets.token_hex(4) for _ in range(5)]
+    backup_str = ",".join(backup_list)
+    
+    db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=backup_str)
+    
+    return {
+        "verified": True,
+        "backup_codes": backup_list
+    }
+
+@app.post("/api/auth/mfa/disable")
+async def mfa_disable(current_user: User = Depends(get_current_user)):
+    db.update_user_mfa(current_user.id, mfa_enabled=False, mfa_secret="", mfa_backup_codes="")
+    return {"message": "MFA has been successfully disabled"}
+
+@app.post("/api/auth/login/mfa")
+async def login_mfa(body: MfaLoginRequest, request: Request):
+    import pyotp
+    ip = _get_client_ip(request)
+    
+    try:
+        payload = decode_token(body.mfa_token)
+        if payload.get("type") != "mfa_pending":
+            raise HTTPException(status_code=401, detail="Invalid MFA token type")
+        user_id = int(payload["sub"])
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired MFA token")
+        
+    user = db.get_user_by_id(user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Invalid session")
+        
+    verified = False
+    is_backup = False
+    
+    if user.mfa_secret:
+        totp = pyotp.TOTP(user.mfa_secret)
+        if totp.verify(body.code):
+            verified = True
+            
+    if not verified and user.mfa_backup_codes:
+        codes = [c.strip() for c in user.mfa_backup_codes.split(",") if c.strip()]
+        if body.code in codes:
+            verified = True
+            is_backup = True
+            codes.remove(body.code)
+            db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=",".join(codes))
+            
+    if not verified:
+        await _log_auth_event(
+            email=user.email, ip=ip, action="POST",
+            resource="/api/auth/login/mfa", status="failure",
+            tenant_id=user.id,
+            detail=f"Failed MFA code check for {user.email}",
+        )
+        raise HTTPException(status_code=401, detail="Invalid MFA code")
+        
+    access_token = create_access_token(user.id, user.email)
+    refresh_token = create_refresh_token(user.id)
+    
+    await _log_auth_event(
+        email=user.email, ip=ip, action="login_mfa_success",
+        resource="/api/auth/login/mfa", status="success",
+        tenant_id=user.id,
+        detail=f"Successful login via MFA{' (Backup Code)' if is_backup else ''}: {user.email}",
+    )
+    
     return {
         "user": serialize_user(user),
         "access_token": access_token,
@@ -1170,6 +1347,78 @@ async def sdk_ingest(batch: IngestBatch, response: Response,
         "stored": True,
     }
 
+@app.post("/api/edr/telemetry")
+async def edr_telemetry_ingest(batch: EdrBatch, api_user: User = Depends(get_api_key_user)):
+    """
+    EDR Ingestion route for endpoint agents.
+    Authenticates via API key.
+    Processes endpoint events through rules, UEBA, risk scoring, and inserts into DB.
+    """
+    if not batch.events:
+        raise HTTPException(status_code=400, detail="Empty event batch")
+
+    inserted = 0
+    incidents_created = 0
+    
+    for ev in batch.events:
+        ip_addr = "127.0.0.1"
+        if ev.network_connections:
+            ip_addr = ev.network_connections[0].get("local_ip") or "127.0.0.1"
+            
+        try:
+            db.insert_asset(
+                hostname=ev.hostname,
+                ip_address=ip_addr,
+                owner=ev.username,
+                environment="Production",
+                criticality="Medium",
+                asset_type="endpoint",
+                tags="EDR Agent",
+                tenant_id=api_user.id
+            )
+        except Exception as e:
+            print(f"[-] EDR auto-asset registration failed: {e}")
+
+        event_dict = {
+            "timestamp": ev.timestamp,
+            "user": ev.username,
+            "ip": ip_addr,
+            "action": ev.event_type or "process_creation",
+            "status": "success",
+            "resource": f"{ev.process_name} (PID: {ev.pid})",
+            "hostname": ev.hostname,
+            "process_name": ev.process_name,
+            "parent_process": ev.parent_process,
+            "command_line": ev.command_line,
+            "pid": ev.pid,
+            "sha256": ev.sha256,
+            "event_type": ev.event_type or "process_creation"
+        }
+
+        event_id, incident_id, live_payload = process_sdk_event(
+            event_dict, tenant_id=api_user.id,
+            application_id=getattr(api_user, "_tf_application_id", None), db=db
+        )
+
+        if event_id:
+            inserted += 1
+            try:
+                global _last_broadcast_event_id
+                if event_id > _last_broadcast_event_id:
+                    _last_broadcast_event_id = event_id
+                if live_payload:
+                    await manager.broadcast_to_tenant(live_payload, api_user.id)
+            except Exception:
+                pass
+        if incident_id:
+            incidents_created += 1
+
+    return {
+        "status": "success",
+        "processed": inserted,
+        "incidents_created": incidents_created,
+        "total": len(batch.events)
+    }
 
 @app.get("/api/ingest/queue-status")
 def ingest_queue_status(current_user: User = Depends(get_current_user)):
@@ -1200,10 +1449,33 @@ def get_events(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=200),
     min_risk: float = Query(0, ge=0, le=100),
+    user: str = Query(None),
+    ip: str = Query(None),
+    action: str = Query(None),
+    status: str = Query(None),
+    resource: str = Query(None),
+    attack_type: str = Query(None),
+    country: str = Query(None),
+    start_time: str = Query(None),
+    end_time: str = Query(None),
     current_user: User = Depends(get_current_user),
 ):
     ta = _tenant_args(current_user)
-    events, total = db.fetch_events_paginated(page=page, limit=limit, min_risk=min_risk, **ta)
+    events, total = db.fetch_events_paginated(
+        page=page,
+        limit=limit,
+        min_risk=min_risk,
+        user=user,
+        ip=ip,
+        action=action,
+        status=status,
+        resource=resource,
+        attack_type=attack_type,
+        country=country,
+        start_time=start_time,
+        end_time=end_time,
+        **ta
+    )
     return {
         "data": [serialize_event(e) for e in events],
         "total": total,
@@ -1291,6 +1563,238 @@ def update_incident_status(incident_id: int, body: StatusUpdate, current_user: U
     ta = _tenant_args(current_user)
     db.update_incident_status(incident_id, body.status, body.owner, **ta)
     return {"success": True, "incident_id": incident_id, "new_status": body.status}
+
+# Serializers for new models
+def serialize_asset(a):
+    return {
+        "id": a.id,
+        "hostname": a.hostname,
+        "ip_address": a.ip_address,
+        "os": a.os or "Unknown",
+        "environment": a.environment,
+        "owner": a.owner,
+        "criticality": a.criticality,
+        "tags": a.tags,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+        "tenant_id": a.tenant_id
+    }
+
+def serialize_vulnerability(v):
+    return {
+        "id": v.id,
+        "asset_id": v.asset_id,
+        "cve": v.cve,
+        "cvss_score": v.cvss_score,
+        "severity": v.severity,
+        "description": v.description,
+        "remediation": v.remediation,
+        "published_date": v.published_date.isoformat() if v.published_date else None,
+        "created_at": v.created_at.isoformat() if v.created_at else None
+    }
+
+def serialize_case(c):
+    return {
+        "id": c.id,
+        "title": c.title,
+        "description": c.description,
+        "severity": c.severity,
+        "status": c.status,
+        "assigned_to": c.assigned_to,
+        "evidence": c.evidence,
+        "resolution_notes": c.resolution_notes,
+        "attachments": c.attachments,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+        "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+        "tenant_id": c.tenant_id
+    }
+
+def serialize_case_comment(cc):
+    return {
+        "id": cc.id,
+        "case_id": cc.case_id,
+        "user": cc.user,
+        "comment": cc.comment,
+        "created_at": cc.created_at.isoformat() if cc.created_at else None
+    }
+
+def serialize_audit_log(al):
+    return {
+        "id": al.id,
+        "timestamp": al.timestamp.isoformat() if al.timestamp else None,
+        "user": al.user,
+        "action": al.action,
+        "ip_address": al.ip_address,
+        "detail": al.detail,
+        "tenant_id": al.tenant_id
+    }
+
+# Asset Management Endpoints
+@app.get("/api/assets")
+def get_assets(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    assets = db.fetch_assets(**ta)
+    return {"data": [serialize_asset(a) for a in assets]}
+
+@app.post("/api/assets")
+def create_asset(body: AssetCreateRequest, current_user: User = Depends(get_current_user)):
+    db.log_audit(current_user.email, "create_asset", detail=f"Registered asset: {body.hostname} ({body.ip_address})", tenant_id=current_user.id)
+    asset = db.insert_asset(
+        hostname=body.hostname,
+        ip_address=body.ip_address,
+        owner=body.owner,
+        environment=body.environment,
+        criticality=body.criticality,
+        asset_type=body.asset_type,
+        tags=body.tags,
+        tenant_id=current_user.id
+    )
+    return serialize_asset(asset)
+
+# Vulnerability Management Endpoints
+@app.get("/api/vulnerabilities")
+def get_vulnerabilities(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    vulns = db.fetch_vulnerabilities(**ta)
+    return {"data": [serialize_vulnerability(v) for v in vulns]}
+
+@app.post("/api/vulnerabilities/import")
+async def import_vulnerabilities(
+    file: UploadFile = File(...),
+    scanner_type: str = Form(...),
+    current_user: User = Depends(get_current_user)
+):
+    content = await file.read()
+    xml_str = content.decode("utf-8")
+    
+    db.log_audit(current_user.email, "import_vulnerabilities", detail=f"Imported {scanner_type} scan file: {file.filename}", tenant_id=current_user.id)
+
+    from src.vulnerability_parser import parse_nmap_xml, parse_nessus_xml, parse_openvas_xml
+    
+    if scanner_type == "nmap":
+        assets_parsed = parse_nmap_xml(xml_str)
+        for a in assets_parsed:
+            db.insert_asset(
+                hostname=a["hostname"],
+                ip_address=a["ip_address"],
+                owner="Nmap Scan",
+                environment="Production",
+                criticality="Medium",
+                asset_type="server",
+                tags="Nmap Scan",
+                tenant_id=current_user.id
+            )
+        return {"success": True, "message": f"Successfully parsed and registered {len(assets_parsed)} assets from Nmap scan"}
+        
+    elif scanner_type in ("nessus", "openvas"):
+        if scanner_type == "nessus":
+            vulns_parsed = parse_nessus_xml(xml_str)
+        else:
+            vulns_parsed = parse_openvas_xml(xml_str)
+            
+        imported_count = 0
+        for v in vulns_parsed:
+            asset = db.get_asset_by_ip(v["ip_address"], tenant_id=current_user.id)
+            if not asset:
+                asset = db.insert_asset(
+                    hostname=f"scan-host-{v['ip_address'].replace('.', '-')}",
+                    ip_address=v["ip_address"],
+                    owner="Scan Import",
+                    environment="Production",
+                    criticality="Medium",
+                    asset_type="server",
+                    tags="Scan Ingest",
+                    tenant_id=current_user.id
+                )
+            
+            db.insert_vulnerability(
+                asset_id=asset.id,
+                cve=v["cve"],
+                cvss_score=v["cvss_score"],
+                severity=v["severity"],
+                description=v["description"],
+                remediation=v["remediation"]
+            )
+            imported_count += 1
+        return {"success": True, "message": f"Successfully imported {imported_count} vulnerabilities from {scanner_type} scan"}
+    else:
+        raise HTTPException(status_code=400, detail="Invalid scanner_type. Must be nmap, nessus, or openvas.")
+
+# Case Management Endpoints
+@app.get("/api/cases")
+def get_cases(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    cases = db.fetch_cases(**ta)
+    return {"data": [serialize_case(c) for c in cases]}
+
+@app.get("/api/cases/{case_id}")
+def get_case(case_id: int, current_user: User = Depends(get_current_user)):
+    details = db.get_case_details(case_id, tenant_id=current_user.id if current_user.role != "admin" else None)
+    if not details:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return {
+        "case": serialize_case(details["case"]),
+        "comments": [serialize_case_comment(cc) for cc in details["comments"]]
+    }
+
+@app.post("/api/cases")
+def create_case_route(body: CaseCreateRequest, current_user: User = Depends(get_current_user)):
+    db.log_audit(current_user.email, "create_case", detail=f"Created case: {body.title}", tenant_id=current_user.id)
+    c = db.create_case(
+        title=body.title,
+        description=body.description,
+        severity=body.severity,
+        assigned_to=body.assigned_to,
+        tenant_id=current_user.id
+    )
+    return serialize_case(c)
+
+@app.put("/api/cases/{case_id}")
+def update_case_route(case_id: int, body: CaseUpdateRequest, current_user: User = Depends(get_current_user)):
+    db.log_audit(current_user.email, "update_case", detail=f"Updated case: {case_id} (Status: {body.status})", tenant_id=current_user.id)
+    success = db.update_case(
+        case_id=case_id,
+        status=body.status,
+        assigned_to=body.assigned_to,
+        resolution_notes=body.resolution_notes,
+        attachments=body.attachments,
+        tenant_id=current_user.id if current_user.role != "admin" else None
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Case not found or permission denied")
+    return {"success": True}
+
+@app.post("/api/cases/{case_id}/comments")
+def add_comment_route(case_id: int, body: CommentCreateRequest, current_user: User = Depends(get_current_user)):
+    details = db.get_case_details(case_id, tenant_id=current_user.id if current_user.role != "admin" else None)
+    if not details:
+        raise HTTPException(status_code=404, detail="Case not found")
+    
+    cc = db.add_case_comment(case_id, current_user.display_name or current_user.email, body.comment)
+    return serialize_case_comment(cc)
+
+# Security Copilot Endpoints
+@app.post("/api/copilot/chat")
+def copilot_chat(body: CopilotChatRequest, current_user: User = Depends(get_current_user)):
+    from src.security_copilot import SecurityCopilot
+    copilot = SecurityCopilot(db)
+    response_text = copilot.ask(body.message, tenant_id=current_user.id, user_role=current_user.role)
+    return {"response": response_text}
+
+# Audit Logging Endpoints
+@app.get("/api/audit-logs")
+def get_audit_logs(current_user: User = Depends(get_current_user)):
+    logs = db.fetch_audit_logs(tenant_id=current_user.id if current_user.role != "admin" else None)
+    return {"data": [serialize_audit_log(al) for al in logs]}
+
+# Detection Lab Endpoints
+@app.post("/api/detection-lab/run")
+def run_detection_lab(current_user: User = Depends(get_current_user)):
+    db.log_audit(current_user.email, "run_detection_lab", detail="Triggered detection validation suite", tenant_id=current_user.id)
+    from src.detection_lab import DetectionValidationLab
+    lab = DetectionValidationLab(tenant_id=current_user.id)
+    metrics = lab.run_eval()
+    return metrics
 
 # SOAR Response
 def _soar_scope(current_user: User) -> Optional[int]:

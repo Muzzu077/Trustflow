@@ -1,0 +1,22 @@
+id: rule_port_scan
+name: Port Scan / Infrastructure Scanning
+description: Matches request paths searching for git/env configs, server status pages, Swaggers, or robots files.
+severity: MEDIUM
+attack_type: port_scan
+mitre_technique: T1046
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "/robots\\.txt"
+      - "/\\.env"
+      - "/\\.git"
+      - "/wp-admin"
+      - "/wp-login"
+      - "/phpinfo"
+      - "/actuator"
+      - "/\\.htaccess"
+      - "/server-status"
+      - "/api-docs"
+      - "/swagger"
+      - "/xmlrpc"

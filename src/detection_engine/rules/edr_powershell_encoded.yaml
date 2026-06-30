@@ -1,0 +1,16 @@
+id: rule_edr_powershell_encoded
+name: PowerShell Encoded Command Execution
+description: Detects execution of PowerShell commands containing base64 encoded command arguments, often used to bypass basic command-line auditing.
+severity: HIGH
+attack_type: suspicious_process
+mitre_technique: T1027.002
+conditions:
+  - field: process_name
+    operator: contains
+    value: "powershell"
+  - field: command_line
+    operator: regex
+    patterns:
+      - "-enc"
+      - "-encodedcommand"
+      - "-e\\s"

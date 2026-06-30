@@ -1,0 +1,15 @@
+id: rule_brute_force
+name: Brute Force Attack
+description: Stateful alert for high frequency of failed logins (>20 within 5 minutes) from a single source IP.
+severity: HIGH
+attack_type: brute_force
+mitre_technique: T1110
+conditions:
+  - field: status
+    operator: is_failure
+aggregation:
+  field: status
+  value: failure
+  window: 5m
+  threshold: 20
+  group_by: ip

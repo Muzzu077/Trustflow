@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getSeverity } from '../utils/helpers';
+import { getSeverity, parseDate } from '../utils/helpers';
 import { apiBase } from '../api/client';
 
 export default function LiveFeed() {
@@ -8,8 +8,9 @@ export default function LiveFeed() {
   const wsRef = useRef(null);
 
   const formatTime = (ts) => {
-    if (!ts) return '--:--:--';
-    return new Date(ts).toLocaleTimeString('en-US', { hour12: false });
+    const d = parseDate(ts);
+    if (!d) return '--:--:--';
+    return d.toLocaleTimeString('en-US', { hour12: false });
   };
 
   const getSeverityClass = (score) => {

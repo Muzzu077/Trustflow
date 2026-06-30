@@ -1,0 +1,15 @@
+id: rule_edr_mimikatz
+name: Mimikatz Credential Dumping Tool Detected
+description: Detects execution or presence of Mimikatz command-line options in process executions.
+severity: CRITICAL
+attack_type: credential_dumping
+mitre_technique: T1003
+conditions:
+  - field: command_line
+    operator: regex
+    patterns:
+      - "sekurlsa"
+      - "mimikatz"
+      - "logonpasswords"
+      - "lsadump"
+      - "dpapi"

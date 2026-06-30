@@ -1,0 +1,17 @@
+id: rule_xss
+name: Cross-Site Scripting (XSS) Detection
+description: Matches script tag injection, onerror handlers, alert prompts, or document.cookie theft.
+severity: HIGH
+attack_type: xss
+mitre_technique: T1059.007
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "<script"
+      - "javascript:"
+      - "onerror\\s*="
+      - "onload\\s*="
+      - "alert\\("
+      - "document\\.cookie"
+      - "<img\\s+src.*onerror"

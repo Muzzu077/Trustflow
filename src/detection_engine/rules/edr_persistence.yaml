@@ -1,0 +1,15 @@
+id: rule_edr_persistence
+name: Endpoint Persistence Mechanism Added
+description: Detects modification of registry run keys, startup directories, or scheduled task creations for persistence.
+severity: HIGH
+attack_type: privilege_escalation
+mitre_technique: T1547.001
+conditions:
+  - field: command_line
+    operator: regex
+    patterns:
+      - "reg\\s+add.*\\\\Run"
+      - "schtasks\\s+/create"
+      - "Startup\\\\.*"
+      - "systemctl\\s+enable"
+      - "update-rc\\.d"

@@ -1,3 +1,4 @@
+from typing import Optional, List, Dict, Any
 from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey, Index, text
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -18,6 +19,9 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     is_active = Column(Boolean, default=True)
     role = Column(String, default="user")  # "user" | "admin"
+    mfa_enabled = Column(Boolean, default=False)
+    mfa_secret = Column(String, nullable=True)
+    mfa_backup_codes = Column(String, nullable=True)
 
     api_keys = relationship("ApiKey", back_populates="owner")
 
@@ -157,6 +161,15 @@ class LogEvent(Base):
     # SOAR
     response_actions = Column(Text, default="")
 
+    # EDR / Endpoint Telemetry Fields
+    hostname = Column(String, nullable=True, index=True)
+    process_name = Column(String, nullable=True)
+    parent_process = Column(String, nullable=True)
+    command_line = Column(Text, nullable=True)
+    pid = Column(Integer, nullable=True)
+    sha256 = Column(String, nullable=True)
+    event_type = Column(String, nullable=True, index=True)
+
     # Multi-tenant
     tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
     application_id = Column(Integer, ForeignKey('applications.id'), nullable=True, index=True)
@@ -201,6 +214,85 @@ class AttackChain(Base):
     # Multi-tenant
     tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
+class IOC(Base):
+    __tablename__ = 'iocs'
+
+    id = Column(Integer, primary_key=True)
+    type = Column(String, nullable=False, index=True)  # ip, domain, hash, email, url
+    value = Column(String, unique=True, nullable=False, index=True)
+    source = Column(String, default="Manual")
+    risk_score = Column(Integer, default=50)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_seen = Column(DateTime, default=datetime.utcnow)
+
+class Asset(Base):
+    __tablename__ = 'assets'
+
+    id = Column(Integer, primary_key=True)
+    hostname = Column(String, unique=True, index=True, nullable=False)
+    ip_address = Column(String, index=True, nullable=False)
+    owner = Column(String, default="Unknown")
+    environment = Column(String, default="Production")  # Production, Staging, Development
+    criticality = Column(String, default="Medium")  # Low, Medium, High, Critical
+    asset_type = Column(String, default="server")  # server, endpoint, database, network
+    tags = Column(String, default="")  # comma-separated tags
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    # Multi-tenant
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
+class Vulnerability(Base):
+    __tablename__ = 'vulnerabilities'
+
+    id = Column(Integer, primary_key=True)
+    asset_id = Column(Integer, ForeignKey('assets.id', ondelete='CASCADE'), nullable=False, index=True)
+    cve = Column(String, index=True, nullable=False)
+    cvss_score = Column(Float, default=0.0)
+    severity = Column(String, default="Medium")  # Low, Medium, High, Critical
+    description = Column(Text, nullable=True)
+    remediation = Column(Text, nullable=True)
+    published_date = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class Case(Base):
+    __tablename__ = 'cases'
+
+    id = Column(Integer, primary_key=True)
+    title = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    severity = Column(String, default="Medium")  # Low, Medium, High, Critical
+    status = Column(String, default="Open")  # Open, Investigating, Contained, Resolved, Closed
+    assigned_to = Column(String, default="Unassigned")
+    evidence = Column(Text, default="")  # JSON list or free text
+    resolution_notes = Column(Text, default="")
+    attachments = Column(Text, default="")  # comma-separated filenames
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    # Multi-tenant
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
+class CaseComment(Base):
+    __tablename__ = 'case_comments'
+
+    id = Column(Integer, primary_key=True)
+    case_id = Column(Integer, ForeignKey('cases.id', ondelete='CASCADE'), nullable=False, index=True)
+    user = Column(String, nullable=False)
+    comment = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class AuditLog(Base):
+    __tablename__ = 'audit_logs'
+
+    id = Column(Integer, primary_key=True)
+    timestamp = Column(DateTime, default=datetime.utcnow)
+    user = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)  # e.g. "user_login", "disable_mfa", "update_case"
+    ip_address = Column(String, nullable=True)
+    detail = Column(Text, nullable=True)
+    tenant_id = Column(Integer, nullable=True, index=True)
 
 class Database:
     def __init__(self):
@@ -444,13 +536,41 @@ class Database:
         finally:
             session.close()
 
-    def fetch_events_paginated(self, page=1, limit=50, min_risk=0, tenant_id=None, user_role=None):
+    def fetch_events_paginated(self, page=1, limit=50, min_risk=0, tenant_id=None, user_role=None,
+                               user=None, ip=None, action=None, status=None, resource=None,
+                               attack_type=None, country=None, start_time=None, end_time=None):
         session = self.TsSession()
         try:
             query = session.query(LogEvent)
             query = self._apply_tenant_filter(query, LogEvent, tenant_id, user_role)
             if min_risk > 0:
                 query = query.filter(LogEvent.risk_score >= min_risk)
+            if user:
+                query = query.filter(LogEvent.user.ilike(f"%{user}%"))
+            if ip:
+                query = query.filter(LogEvent.ip.ilike(f"%{ip}%"))
+            if action:
+                query = query.filter(LogEvent.action.ilike(f"%{action}%"))
+            if status:
+                query = query.filter(LogEvent.status.ilike(f"%{status}%"))
+            if resource:
+                query = query.filter(LogEvent.resource.ilike(f"%{resource}%"))
+            if attack_type:
+                query = query.filter(LogEvent.attack_type == attack_type)
+            if country:
+                query = query.filter(LogEvent.country.ilike(f"%{country}%"))
+            if start_time:
+                try:
+                    dt_start = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
+                    query = query.filter(LogEvent.timestamp >= dt_start)
+                except ValueError:
+                    pass
+            if end_time:
+                try:
+                    dt_end = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
+                    query = query.filter(LogEvent.timestamp <= dt_end)
+                except ValueError:
+                    pass
             total = query.count()
             events = query.order_by(LogEvent.timestamp.desc()).offset((page - 1) * limit).limit(limit).all()
             return events, total
@@ -492,6 +612,18 @@ class Database:
             inc = q.first()
             if inc:
                 inc.note = note
+                session.commit()
+        finally:
+            session.close()
+
+    def update_incident_risk_score(self, incident_id, risk_score, tenant_id=None, user_role=None):
+        session = self.Session()
+        try:
+            q = session.query(Incident).filter(Incident.id == incident_id)
+            q = self._apply_tenant_filter(q, Incident, tenant_id, user_role)
+            inc = q.first()
+            if inc:
+                inc.risk_score = risk_score
                 session.commit()
         finally:
             session.close()
@@ -725,6 +857,26 @@ class Database:
         finally:
             session.close()
 
+    def update_user_mfa(self, user_id: int, mfa_enabled: bool, mfa_secret: str = None, mfa_backup_codes: str = None):
+        session = self.Session()
+        try:
+            user = session.query(User).filter(User.id == user_id).first()
+            if user:
+                user.mfa_enabled = mfa_enabled
+                if mfa_secret is not None:
+                    user.mfa_secret = mfa_secret
+                if mfa_backup_codes is not None:
+                    user.mfa_backup_codes = mfa_backup_codes
+                session.commit()
+                return True
+            return False
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+
     # ─── Application Management ──────────────────────────────────────────────
 
     def list_applications(self, tenant_id=None, user_role=None):
@@ -862,13 +1014,134 @@ class Database:
         session = self.Session()
         try:
             pb = session.query(Playbook).filter(
-                Playbook.id == playbook_id, Playbook.tenant_id == tenant_id,
+                Playbook.id == playbook_id,
+                Playbook.tenant_id == tenant_id,
             ).first()
             if not pb:
                 return False
             session.delete(pb)
             session.commit()
             return True
+        finally:
+            session.close()
+
+    # ─── Indicators of Compromise (IOCs) ──────────────────────────────────────
+    def insert_ioc(self, type: str, value: str, source: str = "Manual", risk_score: int = 50, description: str = ""):
+        session = self.Session()
+        try:
+            # Check if it already exists
+            existing = session.query(IOC).filter(IOC.value == value).first()
+            if existing:
+                existing.risk_score = risk_score
+                existing.description = description
+                existing.last_seen = datetime.utcnow()
+                ioc = existing
+            else:
+                ioc = IOC(type=type, value=value, source=source, risk_score=risk_score, description=description)
+                session.add(ioc)
+            session.commit()
+            session.refresh(ioc)
+            session.expunge(ioc)
+            return ioc
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def match_iocs(self, ip: str = None, domain: str = None, hash_val: str = None, url: str = None) -> list:
+        """Find matching IOCs for given criteria."""
+        session = self.Session()
+        matched = []
+        try:
+            filters = []
+            if ip:
+                filters.append((IOC.type == "ip") & (IOC.value == ip))
+            if domain:
+                filters.append((IOC.type == "domain") & (IOC.value == domain))
+            if hash_val:
+                filters.append((IOC.type == "hash") & (IOC.value == hash_val))
+            if url:
+                filters.append((IOC.type == "url") & (IOC.value == url))
+
+            if not filters:
+                return []
+
+            from sqlalchemy import or_
+            query = session.query(IOC).filter(or_(*filters))
+            results = query.all()
+            for r in results:
+                session.expunge(r)
+                matched.append(r)
+            return matched
+        finally:
+            session.close()
+
+    def fetch_all_iocs(self, limit: int = 500) -> list:
+        session = self.Session()
+        try:
+            results = session.query(IOC).order_by(IOC.created_at.desc()).limit(limit).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    # ─── Asset Management ────────────────────────────────────────────────────
+    def insert_asset(self, hostname: str, ip_address: str, owner: str = "Unknown",
+                     environment: str = "Production", criticality: str = "Medium",
+                     asset_type: str = "server", tags: str = "", tenant_id: int = None) -> Asset:
+        session = self.Session()
+        try:
+            existing = session.query(Asset).filter(Asset.hostname == hostname).first()
+            if existing:
+                existing.ip_address = ip_address
+                existing.owner = owner
+                existing.environment = environment
+                existing.criticality = criticality
+                existing.asset_type = asset_type
+                existing.tags = tags
+                existing.updated_at = datetime.utcnow()
+                asset = existing
+            else:
+                asset = Asset(
+                    hostname=hostname, ip_address=ip_address, owner=owner,
+                    environment=environment, criticality=criticality,
+                    asset_type=asset_type, tags=tags, tenant_id=tenant_id
+                )
+                session.add(asset)
+            session.commit()
+            session.refresh(asset)
+            session.expunge(asset)
+            return asset
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_assets(self, tenant_id: int = None, user_role: str = None) -> list:
+        session = self.Session()
+        try:
+            query = session.query(Asset)
+            query = self._apply_tenant_filter(query, Asset, tenant_id, user_role)
+            results = query.order_by(Asset.hostname.asc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def get_asset_by_ip(self, ip_address: str, tenant_id: int = None) -> Optional[Asset]:
+        session = self.Session()
+        try:
+            query = session.query(Asset).filter(Asset.ip_address == ip_address)
+            if tenant_id is not None:
+                query = query.filter(Asset.tenant_id == tenant_id)
+            asset = query.first()
+            if asset:
+                session.expunge(asset)
+            return asset
         finally:
             session.close()
 
@@ -937,6 +1210,187 @@ class Database:
                 "open_incidents": open_incidents,
                 "last_event_at": last_event.timestamp.isoformat() if last_event and last_event.timestamp else None,
             }
+        finally:
+            session.close()
+
+    # ─── Vulnerability Management ────────────────────────────────────────────
+    def insert_vulnerability(self, asset_id: int, cve: str, cvss_score: float = 0.0,
+                             severity: str = "Medium", description: str = "",
+                             remediation: str = "") -> Vulnerability:
+        session = self.Session()
+        try:
+            existing = session.query(Vulnerability).filter(
+                Vulnerability.asset_id == asset_id, Vulnerability.cve == cve
+            ).first()
+            if existing:
+                existing.cvss_score = cvss_score
+                existing.severity = severity
+                existing.description = description
+                existing.remediation = remediation
+                vuln = existing
+            else:
+                vuln = Vulnerability(
+                    asset_id=asset_id, cve=cve, cvss_score=cvss_score,
+                    severity=severity, description=description, remediation=remediation
+                )
+                session.add(vuln)
+            session.commit()
+            session.refresh(vuln)
+            session.expunge(vuln)
+            return vuln
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_vulnerabilities(self, tenant_id: int = None, user_role: str = None) -> list:
+        session = self.Session()
+        try:
+            query = session.query(Vulnerability).join(Asset, Vulnerability.asset_id == Asset.id)
+            if user_role != "admin" and tenant_id is not None:
+                query = query.filter(Asset.tenant_id == tenant_id)
+            results = query.order_by(Vulnerability.cvss_score.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def get_vulnerabilities_by_asset(self, asset_id: int) -> list:
+        session = self.Session()
+        try:
+            results = session.query(Vulnerability).filter(Vulnerability.asset_id == asset_id).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    # ─── Case Management ─────────────────────────────────────────────────────
+    def create_case(self, title: str, description: str = "", severity: str = "Medium",
+                    assigned_to: str = "Unassigned", evidence: str = "", tenant_id: int = None) -> Case:
+        session = self.Session()
+        try:
+            c = Case(
+                title=title, description=description, severity=severity,
+                assigned_to=assigned_to, evidence=evidence, tenant_id=tenant_id
+            )
+            session.add(c)
+            session.commit()
+            session.refresh(c)
+            session.expunge(c)
+            return c
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def update_case(self, case_id: int, status: str = None, assigned_to: str = None,
+                    resolution_notes: str = None, attachments: str = None, tenant_id: int = None) -> bool:
+        session = self.Session()
+        try:
+            query = session.query(Case).filter(Case.id == case_id)
+            if tenant_id is not None:
+                query = query.filter(Case.tenant_id == tenant_id)
+            c = query.first()
+            if c:
+                if status is not None:
+                    c.status = status
+                if assigned_to is not None:
+                    c.assigned_to = assigned_to
+                if resolution_notes is not None:
+                    c.resolution_notes = resolution_notes
+                if attachments is not None:
+                    c.attachments = attachments
+                c.updated_at = datetime.utcnow()
+                session.commit()
+                return True
+            return False
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_cases(self, tenant_id: int = None, user_role: str = None) -> list:
+        session = self.Session()
+        try:
+            query = session.query(Case)
+            query = self._apply_tenant_filter(query, Case, tenant_id, user_role)
+            results = query.order_by(Case.created_at.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def get_case_details(self, case_id: int, tenant_id: int = None) -> dict:
+        session = self.Session()
+        try:
+            query = session.query(Case).filter(Case.id == case_id)
+            if tenant_id is not None:
+                query = query.filter(Case.tenant_id == tenant_id)
+            c = query.first()
+            if not c:
+                return {}
+            comments = session.query(CaseComment).filter(CaseComment.case_id == case_id).order_by(CaseComment.created_at.asc()).all()
+            session.expunge(c)
+            for cm in comments:
+                session.expunge(cm)
+            return {
+                "case": c,
+                "comments": comments
+            }
+        finally:
+            session.close()
+
+    def add_case_comment(self, case_id: int, user: str, comment: str) -> CaseComment:
+        session = self.Session()
+        try:
+            c = CaseComment(case_id=case_id, user=user, comment=comment)
+            session.add(c)
+            session.commit()
+            session.refresh(c)
+            session.expunge(c)
+            return c
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    # ─── Audit Logging ───────────────────────────────────────────────────────
+    def log_audit(self, user: str, action: str, ip_address: str = None,
+                  detail: str = None, tenant_id: int = None) -> AuditLog:
+        session = self.Session()
+        try:
+            log = AuditLog(
+                user=user, action=action, ip_address=ip_address,
+                detail=detail, tenant_id=tenant_id
+            )
+            session.add(log)
+            session.commit()
+            session.refresh(log)
+            session.expunge(log)
+            return log
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_audit_logs(self, tenant_id: int = None, limit: int = 200) -> list:
+        session = self.Session()
+        try:
+            query = session.query(AuditLog)
+            if tenant_id is not None:
+                query = query.filter(AuditLog.tenant_id == tenant_id)
+            results = query.order_by(AuditLog.timestamp.desc()).limit(limit).all()
+            for r in results:
+                session.expunge(r)
+            return results
         finally:
             session.close()
 

@@ -1,0 +1,16 @@
+id: rule_ssrf
+name: Server-Side Request Forgery (SSRF) Detection
+description: Matches attempts to abuse internal endpoints, link-local metadata ranges (169.254), or local loopbacks.
+severity: HIGH
+attack_type: ssrf
+mitre_technique: T1090
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "url=http"
+      - "redirect=http"
+      - "@169\\.254"
+      - "@127\\.0\\.0\\.1"
+      - "localhost%3A"
+      - "url=file://"

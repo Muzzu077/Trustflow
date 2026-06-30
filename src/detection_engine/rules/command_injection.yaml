@@ -1,0 +1,24 @@
+id: rule_command_injection
+name: Command Injection Detection
+description: Matches system shell execution patterns (e.g. whoami, curl, wget, netcat) concatenated via piping or semicolons.
+severity: CRITICAL
+attack_type: command_injection
+mitre_technique: T1059
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - ";\\s*cat\\b"
+      - ";\\s*ls\\b"
+      - "\\|\\s*cat\\b"
+      - "&&\\s*rm\\b"
+      - "`whoami`"
+      - "\\$\\(id\\)"
+      - "\\|\\s*nc\\s"
+      - ";\\s*wget\\s"
+      - ";\\s*curl\\s"
+      - ";\\s*python"
+      - ";\\s*bash"
+      - ";\\s*sh\\b"
+      - "\\|\\s*sh\\b"
+      - ";\\s*id\\b"

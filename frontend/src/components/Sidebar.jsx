@@ -1,17 +1,23 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, AppWindow, AlertTriangle, Network, Globe,
+  LayoutDashboard, AppWindow, AlertTriangle, Network, Globe, Search,
   Key, Code, Bell, Workflow, Zap, Play,
-  BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X
+  BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X,
+  Cpu, Laptop, Briefcase, Bot, Beaker
 } from 'lucide-react';
 
 const NAV = [
   { path: '/',             label: 'Operations',    sub: 'Dashboard',        icon: LayoutDashboard, group: 'operations' },
   { path: '/applications', label: 'Applications',  sub: 'Your Integrations', icon: AppWindow,       group: 'operations' },
   { path: '/incidents',    label: 'Incidents',     sub: 'Active Threats',    icon: AlertTriangle,   group: 'operations' },
+  { path: '/cases',        label: 'Cases',         sub: 'Investigations',   icon: Briefcase,       group: 'operations' },
+  { path: '/edr',          label: 'EDR',           sub: 'Endpoint Agent',   icon: Cpu,             group: 'operations' },
+  { path: '/assets',       label: 'Assets',        sub: 'Inventory & Risk', icon: Laptop,          group: 'operations' },
   { path: '/attack-graph', label: 'Kill Chain',    sub: 'Attack Graph',      icon: Network,         group: 'operations' },
   { path: '/threat-intel', label: 'Threat Intel',  sub: 'IP Reputation',     icon: Globe,           group: 'operations' },
+  { path: '/hunting',      label: 'Threat Hunt',   sub: 'Historical Search', icon: Search,          group: 'operations' },
+  { path: '/copilot',      label: 'Security Copilot', sub: 'AI Assistant',    icon: Bot,             group: 'operations' },
 
   { path: '/api-keys',        label: 'API Keys',      sub: 'Key Management',  icon: Key,       group: 'developer' },
   { path: '/integration',     label: 'Integration',   sub: 'SDK Setup Guide', icon: Code,      group: 'developer' },
@@ -20,6 +26,7 @@ const NAV = [
   { path: '/response',        label: 'SOAR',          sub: 'Auto Response',   icon: Zap,       group: 'developer' },
   { path: '/playbooks',       label: 'Playbooks',     sub: 'SOAR Flows',      icon: Play,      group: 'developer' },
 
+  { path: '/detection-lab',label: 'Detection Lab',sub: 'Validation Lab',   icon: Beaker,        group: 'admin', adminOnly: true },
   { path: '/ml-metrics',  label: 'ML Engine',   sub: 'Model Metrics',  icon: BarChart3,    group: 'admin', adminOnly: true },
   { path: '/ml-lab',      label: 'ML Lab',      sub: 'Phase 2 Models', icon: FlaskConical, group: 'admin', adminOnly: true },
   { path: '/compliance',  label: 'Compliance',  sub: 'SOC 2 / ISO',   icon: ShieldCheck,  group: 'admin', adminOnly: true },

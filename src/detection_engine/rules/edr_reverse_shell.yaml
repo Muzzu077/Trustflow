@@ -1,0 +1,16 @@
+id: rule_edr_reverse_shell
+name: Reverse Shell Process Ingress
+description: Detects process executions spawning a command shell redirecting output to a network connection socket (e.g. nc, bash -i, python reverse shell).
+severity: CRITICAL
+attack_type: command_injection
+mitre_technique: T1059
+conditions:
+  - field: command_line
+    operator: regex
+    patterns:
+      - "bash -i"
+      - "nc\\s+.*-e"
+      - "socket\\.socket.*connect"
+      - "sh\\s+-i\\s+>"
+      - "perl\\s+-e.*socket"
+      - "ruby\\s+-rsocket"

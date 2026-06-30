@@ -1,0 +1,16 @@
+id: rule_edr_privilege_escalation
+name: Privilege Escalation Attempt
+description: Detects command line executions indicative of administrative access attempts, UAC bypasses, or sudo abuse.
+severity: CRITICAL
+attack_type: privilege_escalation
+mitre_technique: T1068
+conditions:
+  - field: command_line
+    operator: regex
+    patterns:
+      - "sudo\\s+.*\\/bin\\/"
+      - "pkexec\\s"
+      - "bypassuac"
+      - "runas\\s"
+      - "fodhelper\\.exe"
+      - "sdclt\\.exe"

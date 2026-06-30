@@ -154,8 +154,8 @@ export const dryRunCustomPlaybook = (id, sample_event) =>
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
-export const fetchEvents = (page = 1, limit = 50, minRisk = 0) =>
-  api.get('/events', { params: { page, limit, min_risk: minRisk } }).then(r => r.data);
+export const fetchEvents = (page = 1, limit = 50, minRisk = 0, filters = {}) =>
+  api.get('/events', { params: { page, limit, min_risk: minRisk, ...filters } }).then(r => r.data);
 
 // Stats
 export const fetchStats = () => api.get('/stats').then(r => r.data);
@@ -238,3 +238,21 @@ export const executePlaybook = (incidentId) =>
 export const fetchOsintFeeds = () => api.get('/osint/feeds').then(r => r.data);
 export const checkIpOsint = (ip) => api.get(`/osint/check/${ip}`).then(r => r.data);
 export const fetchUrlhaus = () => api.get('/osint/urlhaus').then(r => r.data);
+
+export const request = (url, options = {}) => {
+  const method = options.method || 'get';
+  let data = undefined;
+  if (options.body) {
+    try {
+      data = JSON.parse(options.body);
+    } catch {
+      data = options.body;
+    }
+  }
+  return api({
+    url,
+    method,
+    data,
+    params: options.params
+  }).then(r => r.data);
+};

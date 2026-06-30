@@ -81,9 +81,35 @@ def compute_shap_values(model, encoders, df: pd.DataFrame) -> dict:
 def _prepare_features(df: pd.DataFrame, encoders: dict) -> pd.DataFrame:
     """Apply same feature engineering as ml_engine.py."""
     try:
-        from src.ml_engine import _engineer_features
-        return _engineer_features(df, encoders, fit=False)
-    except Exception:
+        from src.ml_engine import CATEGORICAL_COLS, NETWORK_FEATURES
+        X = pd.DataFrame()
+        for col in CATEGORICAL_COLS:
+            le = encoders.get(col)
+            if le is None:
+                X[col] = 0
+                continue
+            val_col = df[col].astype(str) if col in df.columns else pd.Series(["unknown"] * len(df))
+            le_map = dict(zip(le.classes_, le.transform(le.classes_)))
+            X[col] = val_col.map(le_map).fillna(0)
+
+        if "hour" in df.columns:
+            X["hour"] = df["hour"].fillna(0)
+        else:
+            X["hour"] = 0
+
+        for feat in NETWORK_FEATURES:
+            if feat in df.columns:
+                X[feat] = df[feat].fillna(0)
+            elif encoders.get("scaler") and hasattr(encoders.get("scaler"), "feature_names_in_") and feat in encoders.get("scaler").feature_names_in_:
+                X[feat] = 0
+
+        scaler = encoders.get("scaler")
+        if scaler:
+            scaled_values = scaler.transform(X)
+            return pd.DataFrame(scaled_values, columns=X.columns)
+        return X
+    except Exception as e:
+        print(f"Error in _prepare_features: {e}")
         return pd.DataFrame()
 
 
@@ -105,7 +131,7 @@ def _build_importance_dict(feature_names: list, importance: np.ndarray, source: 
             }
             for name, val in pairs[:15]  # top 15 features
         ],
-        "generated_at": pd.Timestamp.utcnow().isoformat()
+        "generated_at": pd.Timestamp.now('UTC').isoformat()
     }
 
 
@@ -151,5 +177,5 @@ def get_static_feature_importance() -> dict:
             {"feature": "Resource Type", "raw_name": "resource_encoded", "importance": 0.05, "direction": "positive"},
             {"feature": "Day of Week", "raw_name": "day_of_week", "importance": 0.04, "direction": "positive"},
         ],
-        "generated_at": pd.Timestamp.utcnow().isoformat()
+        "generated_at": pd.Timestamp.now('UTC').isoformat()
     }

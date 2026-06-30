@@ -23,6 +23,12 @@ import NotificationsPage from './pages/NotificationsPage';
 import MLLabPage from './pages/MLLabPage';
 import CompliancePage from './pages/CompliancePage';
 import PlaybookBuilderPage from './pages/PlaybookBuilderPage';
+import ThreatHuntingPage from './pages/ThreatHuntingPage';
+import EDRPage from './pages/EDRPage';
+import AssetsPage from './pages/AssetsPage';
+import CasesPage from './pages/CasesPage';
+import CopilotPage from './pages/CopilotPage';
+import DetectionLabPage from './pages/DetectionLabPage';
 import { authMe, authLogout } from './api/client';
 
 function AdminOnly({ user, children }) {
@@ -153,6 +159,7 @@ function App() {
             <Route path="/api-keys" element={<ApiKeysPage />} />
             <Route path="/integration" element={<IntegrationGuidePage />} />
             <Route path="/threat-intel" element={<ThreatIntelPage />} />
+            <Route path="/hunting" element={<ThreatHuntingPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/playbook-builder" element={<PlaybookBuilderPage />} />
 
@@ -163,6 +170,12 @@ function App() {
             <Route path="/ml-lab"       element={<AdminOnly user={user}><MLLabPage /></AdminOnly>} />
             <Route path="/compliance"   element={<AdminOnly user={user}><CompliancePage /></AdminOnly>} />
             <Route path="/admin/users"  element={<AdminOnly user={user}><AdminUsersPage /></AdminOnly>} />
+
+            <Route path="/edr"           element={<EDRPage />} />
+            <Route path="/assets"        element={<AssetsPage />} />
+            <Route path="/cases"         element={<CasesPage />} />
+            <Route path="/copilot"       element={<CopilotPage />} />
+            <Route path="/detection-lab" element={<AdminOnly user={user}><DetectionLabPage /></AdminOnly>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

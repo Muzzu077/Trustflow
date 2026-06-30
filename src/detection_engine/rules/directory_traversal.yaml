@@ -1,0 +1,14 @@
+id: rule_directory_traversal
+name: Directory Traversal Detection
+description: Matches path traversal patterns (e.g. ../, ..\, /proc/self) designed to access restricted file systems.
+severity: HIGH
+attack_type: directory_traversal
+mitre_technique: T1083
+conditions:
+  - field: resource
+    operator: regex
+    patterns:
+      - "\\.\\./"
+      - "\\.\\.\\\\"
+      - "\\.\\.%2[fF]"
+      - "/proc/self"
