@@ -289,8 +289,58 @@ SENSITIVE_PATHS = [
 ]
 
 
+SECRET_PATTERNS = {
+    "AWS Access Key ID": (r"\b(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}\b", "High", 7.5, "CWE-798"),
+    "AWS Secret Access Key": (r"\b[A-Za-z0-9/+=]{40}\b", "Critical", 9.8, "CWE-798"),
+    "GitHub Personal Access Token": (r"\b(?:ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9]{82})\b", "Critical", 9.8, "CWE-798"),
+    "Slack Webhook URL": (r"https://hooks\.slack\.com/services/T[a-zA-Z0-9_]+/B[a-zA-Z0-9_]+/[a-zA-Z0-9_]+", "High", 7.5, "CWE-798"),
+    "Google / Firebase API Key": (r"\bAIza[0-9A-Za-z-_]{35}\b", "High", 7.5, "CWE-798"),
+    "Stripe API Key": (r"\b(?:sk|rk)_live_[0-9a-zA-Z]{24}\b", "Critical", 9.8, "CWE-798"),
+    "OpenAI API Key": (r"\bsk-(?:proj-)?[a-zA-Z0-9_-]{48,72}\b", "Critical", 9.8, "CWE-798"),
+    "Private Key": (r"-----BEGIN [A-Z ]+ PRIVATE KEY-----", "Critical", 9.8, "CWE-312"),
+    "Database Password String": (r"(?:db_password|password|pass|passwd|secret)\s*=\s*['\"]([^'\"]{8,})['\"]", "High", 7.5, "CWE-798")
+}
+
+def scan_secrets(content: str, url: str, path: str, domain: str, headers: dict) -> List[Dict[str, Any]]:
+    """Scan content using regex pattern suite to identify exposed secrets."""
+    findings = []
+    headers_raw = _headers_str(headers)
+    for secret_type, (pattern, severity, cvss, cwe) in SECRET_PATTERNS.items():
+        matches = re.findall(pattern, content, re.IGNORECASE if "password" in secret_type else 0)
+        if matches:
+            # Mask the secret for safety in findings
+            masked_matches = []
+            for match in matches:
+                # If match is a tuple (e.g. from password regex group), take the password value
+                match_str = match[0] if isinstance(match, tuple) else match
+                if len(match_str) > 8:
+                    masked = match_str[:4] + "..." + match_str[-4:]
+                else:
+                    masked = "..."
+                masked_matches.append(masked)
+
+            findings.append(_finding(
+                title=f"Exposed Secret Detected: {secret_type}",
+                severity=severity,
+                cvss=cvss,
+                tool="TrustFlow Secret Scanner",
+                cwe=cwe,
+                owasp="A05:2021-Security Misconfiguration",
+                impact=f"Exposures of raw credentials, private keys, or API tokens ({secret_type}) "
+                       f"can lead to complete system compromise, data breach, or service hijacking.",
+                remediation=f"Immediately revoke and rotate the exposed credentials. "
+                            f"Update the configuration at {path} to pull values from environment "
+                            f"variables or vault, and block public web access to the file.",
+                request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
+                response_raw=f"HTTP/1.1 200 OK\n\n(Exposed content containing {secret_type}: {', '.join(masked_matches)})",
+                headers_raw=headers_raw,
+                tool_output=f"Detected {len(matches)} instance(s) of {secret_type} at {url}. "
+                            f"Identified values: {', '.join(masked_matches)}"
+            ))
+    return findings
+
 def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
-    """Probe common sensitive file paths and flag accessible ones."""
+    """Probe common sensitive file paths, check for access, and scan contents for secrets."""
     findings: List[Dict[str, Any]] = []
 
     for path, severity, cvss, title, cwe, owasp, impact, fix in SENSITIVE_PATHS:
@@ -301,10 +351,9 @@ def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
                 if status is None:
                     continue
 
-                # A 200 response (or 403 for .git which still confirms existence)
-                # with meaningful body suggests the file is accessible
                 if status == 200 and len(body.strip()) > 10:
                     snippet = body[:500]
+                    # Log file exposure finding
                     findings.append(_finding(
                         title=title,
                         severity=severity,
@@ -316,9 +365,12 @@ def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
                         request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
                         response_raw=f"HTTP/1.1 {status}\n\n{snippet}",
                         headers_raw=_headers_str(headers),
-                        tool_output=f"Accessible at {url} — {len(body)} bytes "
-                                    f"returned",
+                        tool_output=f"Accessible at {url} — {len(body)} bytes returned",
                     ))
+                    
+                    # Run deep secret scanner on file contents
+                    secret_findings = scan_secrets(body, url, path, domain, headers)
+                    findings.extend(secret_findings)
                     break  # found on this scheme, skip the other
                 elif status == 403 and ".git" in path:
                     findings.append(_finding(
@@ -327,11 +379,8 @@ def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
                         tool="TrustFlow File Scanner",
                         cwe="CWE-538",
                         owasp="A05:2021-Security Misconfiguration",
-                        impact="A .git directory exists but returns 403. "
-                               "Partial exposure or misconfiguration may "
-                               "still leak data.",
-                        remediation="Remove the .git directory from the web "
-                                    "root entirely.",
+                        impact="A .git directory exists but returns 403. Partial exposure or misconfiguration may still leak data.",
+                        remediation="Remove the .git directory from the web root entirely.",
                         request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
                         headers_raw=_headers_str(headers),
                         tool_output=f"403 Forbidden at {url} — .git dir exists",
@@ -607,8 +656,145 @@ TECH_SIGNATURES = {
 }
 
 
+def parse_semver(version_str: str) -> tuple:
+    """Safely parse semver string into integer tuple for comparison."""
+    try:
+        parts = []
+        for p in re.split(r'[^0-9]', version_str):
+            if p.isdigit():
+                parts.append(int(p))
+        while len(parts) < 3:
+            parts.append(0)
+        return tuple(parts[:3])
+    except Exception:
+        return (0, 0, 0)
+
+CVE_CATALOG = [
+    {
+        "name": "nginx",
+        "pattern": r"nginx/([\d\.]+)",
+        "vulns": [
+            {
+                "max_version": "1.20.0",
+                "cve": "CVE-2021-23017",
+                "cwe": "CWE-193",
+                "cvss": 5.3,
+                "severity": "Medium",
+                "title": "Nginx Outdated Version: DNS Resolver Off-by-One (CVE-2021-23017)",
+                "impact": "An off-by-one error in Nginx DNS resolver module allows for memory corruption and potential denial of service or remote code execution via forged DNS responses.",
+                "fix": "Upgrade Nginx to version 1.20.1, 1.21.0 or higher."
+            }
+        ]
+    },
+    {
+        "name": "apache",
+        "pattern": r"apache/([\d\.]+)",
+        "vulns": [
+            {
+                "exact_versions": ["2.4.49", "2.4.50"],
+                "cve": "CVE-2021-41773",
+                "cwe": "CWE-22",
+                "cvss": 7.5,
+                "severity": "High",
+                "title": "Apache HTTP Server Path Traversal and Remote Code Execution (CVE-2021-41773)",
+                "impact": "Unauthenticated path traversal can expose sensitive OS files like /etc/passwd or lead to mod_cgi RCE.",
+                "fix": "Update Apache HTTP Server to version 2.4.51 or higher immediately."
+            }
+        ]
+    },
+    {
+        "name": "php",
+        "pattern": r"php/([\d\.]+)",
+        "vulns": [
+            {
+                "max_version": "8.1.28",
+                "cve": "CVE-2024-4577",
+                "cwe": "CWE-94",
+                "cvss": 9.8,
+                "severity": "Critical",
+                "title": "PHP-CGI CGI Argument Injection Vulnerability (CVE-2024-4577)",
+                "impact": "Exploitation of Windows PHP-CGI configuration allows remote attackers to execute arbitrary code.",
+                "fix": "Upgrade PHP to latest patch versions (8.1.29, 8.2.20, 8.3.8) or disable PHP-CGI deployment."
+            }
+        ]
+    },
+    {
+        "name": "wordpress",
+        "pattern": r"wordpress/([\d\.]+)",
+        "vulns": [
+            {
+                "max_version": "5.8.2",
+                "cve": "CVE-2022-21661",
+                "cwe": "CWE-89",
+                "cvss": 8.0,
+                "severity": "High",
+                "title": "WordPress Core SQL Injection (CVE-2022-21661)",
+                "impact": "SQL Injection vulnerability in WP_Query class allows authenticated users to execute arbitrary SQL queries.",
+                "fix": "Upgrade WordPress installation to version 5.8.3 or higher."
+            }
+        ]
+    },
+    {
+        "name": "gitlab",
+        "pattern": r"gitlab/([\d\.]+)",
+        "vulns": [
+            {
+                "max_version": "13.10.2",
+                "cve": "CVE-2021-22205",
+                "cwe": "CWE-20",
+                "cvss": 10.0,
+                "severity": "Critical",
+                "title": "GitLab Workhorse Arbitrary File Upload and RCE (CVE-2021-22205)",
+                "impact": "DjVu file parsing library validation bypass allows unauthenticated remote command execution.",
+                "fix": "Update GitLab instances to patch versions 13.10.3, 13.9.6, or 13.8.8 immediately."
+            }
+        ]
+    }
+]
+
+def correlate_cves(techs: List[str], domain: str, headers: dict) -> List[Dict[str, Any]]:
+    """Correlate fingerprinted technologies and version strings with known CVEs."""
+    findings = []
+    headers_raw = _headers_str(headers)
+
+    for tech in techs:
+        tech_lower = tech.lower()
+        for item in CVE_CATALOG:
+            match = re.search(item["pattern"], tech_lower)
+            if match:
+                version_str = match.group(1)
+                version_parsed = parse_semver(version_str)
+                
+                for vuln in item["vulns"]:
+                    is_vulnerable = False
+                    if "exact_versions" in vuln:
+                        if version_str in vuln["exact_versions"]:
+                            is_vulnerable = True
+                    elif "max_version" in vuln:
+                        max_parsed = parse_semver(vuln["max_version"])
+                        if version_parsed <= max_parsed and version_parsed != (0, 0, 0):
+                            is_vulnerable = True
+
+                    if is_vulnerable:
+                        findings.append(_finding(
+                            title=vuln["title"],
+                            severity=vuln["severity"],
+                            cvss=vuln["cvss"],
+                            tool="TrustFlow CVE Correlation Engine",
+                            cve=vuln["cve"],
+                            cwe=vuln["cwe"],
+                            owasp="A06:2021-Vulnerable and Outdated Components",
+                            impact=vuln["impact"],
+                            remediation=vuln["fix"],
+                            request_raw=f"GET / HTTP/1.1\nHost: {domain}",
+                            response_raw=f"HTTP/1.1 200 OK\nServer: {tech}",
+                            headers_raw=headers_raw,
+                            tool_output=f"Technology match: {tech}. Detected vulnerable version {version_str} (<= {vuln.get('max_version', vuln.get('exact_versions'))}). mapped to {vuln['cve']}."
+                        ))
+    return findings
+
 def detect_technologies(domain: str) -> List[Dict[str, Any]]:
-    """Fingerprint server and client-side technologies."""
+    """Fingerprint server and client-side technologies and correlate known CVEs."""
     findings: List[Dict[str, Any]] = []
 
     url = f"https://{domain}/"
@@ -648,13 +834,15 @@ def detect_technologies(domain: str) -> List[Dict[str, Any]]:
             tool="TrustFlow Tech Detector",
             cwe="CWE-200",
             owasp="A05:2021-Security Misconfiguration",
-            impact="Technology disclosure aids attackers in targeting "
-                   "known framework vulnerabilities.",
-            remediation="Remove version numbers from Server and "
-                        "X-Powered-By headers where possible.",
+            impact="Technology disclosure aids attackers in targeting known framework vulnerabilities.",
+            remediation="Remove version numbers from Server and X-Powered-By headers where possible.",
             headers_raw=_headers_str(headers),
             tool_output="\n".join(detected_techs),
         ))
+        
+        # Correlate version metrics to CVE list
+        cve_findings = correlate_cves(detected_techs, domain, headers)
+        findings.extend(cve_findings)
 
     return findings
 
@@ -828,6 +1016,80 @@ def check_cors(domain: str) -> List[Dict[str, Any]]:
 
 
 # ═══════════════════════════════════════════════════════════════════
+# 8. API SECURITY SCANNER
+# ═══════════════════════════════════════════════════════════════════
+
+def check_api_security(domain: str) -> List[Dict[str, Any]]:
+    """Scan for API vulnerabilities, authorization issues, and missing rate-limiting protections."""
+    findings = []
+    
+    # 1. Rate Limiting Check
+    # Send rapid HEAD requests to check for RateLimit headers
+    url = f"https://{domain}/"
+    rate_headers_found = False
+    headers_captured = {}
+    
+    for _ in range(3):
+        status, headers = _http_head(url)
+        if headers:
+            headers_captured = headers
+            # Check common rate limiting header conventions
+            for k in headers.keys():
+                k_lower = k.lower()
+                if "ratelimit" in k_lower or "retry-after" in k_lower:
+                    rate_headers_found = True
+                    break
+        if rate_headers_found:
+            break
+
+    if status is not None and not rate_headers_found:
+        findings.append(_finding(
+            title="Missing API Rate Limiting Protections",
+            severity="Low",
+            cvss=3.3,
+            tool="TrustFlow API Security Scanner",
+            cwe="CWE-770",
+            owasp="A05:2021-Security Misconfiguration",
+            impact="An attacker can launch denial-of-service (DoS) attacks or brute-force API requests due to missing rate limiting limits.",
+            remediation="Configure a rate-limiting policy on your reverse proxy (e.g. Nginx limit_req) or application layer (e.g. slowapi / express-rate-limit).",
+            request_raw=f"HEAD / HTTP/1.1\nHost: {domain}",
+            headers_raw=_headers_str(headers_captured),
+            tool_output="No RateLimit-Limit, X-RateLimit-Limit, or Retry-After headers detected after successive requests."
+        ))
+
+    # 2. Authorization Probing on Common Routes
+    api_probe_paths = [
+        ("/api/v1/users", "CWE-306", "A01:2021-Broken Access Control"),
+        ("/api/admin", "CWE-306", "A01:2021-Broken Access Control"),
+        ("/api/v1/settings", "CWE-306", "A01:2021-Broken Access Control")
+    ]
+    
+    for path, cwe, owasp in api_probe_paths:
+        probe_url = f"https://{domain}{path}"
+        try:
+            status, headers, body = _http_get(probe_url, timeout=TIMEOUT)
+            if status == 200:
+                findings.append(_finding(
+                    title=f"Missing Authentication on Sensitive API: {path}",
+                    severity="High",
+                    cvss=7.5,
+                    tool="TrustFlow API Security Scanner",
+                    cwe=cwe,
+                    owasp=owasp,
+                    impact=f"Sensitive endpoint {path} is accessible without authentication, exposing internal schema or administrative details.",
+                    remediation=f"Ensure authentication middleware (JWT check, API token validator) is enforced on all routes matching /api/*.",
+                    request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
+                    response_raw=f"HTTP/1.1 200 OK\n\n{body[:200]}",
+                    headers_raw=_headers_str(headers),
+                    tool_output=f"Successfully accessed unauthorized sensitive path {probe_url} returning 200 OK status."
+                ))
+        except Exception:
+            continue
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
 # MAIN SCANNER ENTRYPOINT
 # ═══════════════════════════════════════════════════════════════════
 
@@ -847,6 +1109,7 @@ def run_scanner(domain: str, ip: str) -> List[Dict[str, Any]]:
         ("Technology Detection", lambda: detect_technologies(domain)),
         ("Port Scan", lambda: check_open_ports(domain, ip)),
         ("CORS", lambda: check_cors(domain)),
+        ("API Security", lambda: check_api_security(domain)),
     ]
 
     for engine_name, engine_fn in engines:

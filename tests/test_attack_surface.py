@@ -134,6 +134,56 @@ def test_ct_log_search():
     assert result is None or isinstance(result, list)
 
 
+def test_scan_secrets():
+    """Test that scan_secrets correctly matches and masks raw credentials."""
+    from src.attack_surface.scanner import scan_secrets
+    content = (
+        "AWS_KEY=AKIAIOSFODNN7EXAMPLE\n"
+        "GITHUB_TOKEN=ghp_123456789012345678901234567890123456\n"
+        "OPENAI_KEY=sk-123456789012345678901234567890123456789012345678\n"
+        "DB_PASS='super_secret_password'\n"
+    )
+    findings = scan_secrets(content, "http://localhost/.env", "/.env", "localhost", {"Server": "nginx"})
+    assert len(findings) >= 3
+    titles = [f["title"] for f in findings]
+    assert "Exposed Secret Detected: AWS Access Key ID" in titles
+    assert "Exposed Secret Detected: GitHub Personal Access Token" in titles
+    assert "Exposed Secret Detected: OpenAI API Key" in titles
+    
+    # Assert masking is applied
+    aws_finding = [f for f in findings if "AWS Access Key ID" in f["title"]][0]
+    assert "AKIA" in aws_finding["tool_output"]
+    assert "MPLE" in aws_finding["tool_output"]
+    assert "AKIAIOSFODNN7EXAMPLE" not in aws_finding["tool_output"]
+
+
+def test_cve_correlation():
+    """Test that correlate_cves correctly identifies vulnerable versions of software."""
+    from src.attack_surface.scanner import correlate_cves
+    techs = [
+        "Server: nginx/1.18.0",
+        "Server: Apache/2.4.49",
+        "Framework: PHP/7.4.3",
+        "CMS: WordPress/5.8.0",
+        "CMS: GitLab/13.10.2"
+    ]
+    findings = correlate_cves(techs, "localhost", {"Server": "nginx"})
+    assert len(findings) >= 5
+    cves = [f["cve_id"] for f in findings]
+    assert "CVE-2021-23017" in cves
+    assert "CVE-2021-41773" in cves
+    assert "CVE-2024-4577" in cves
+    assert "CVE-2022-21661" in cves
+    assert "CVE-2021-22205" in cves
+
+
+def test_api_security():
+    """Test that check_api_security returns well-structured findings."""
+    from src.attack_surface.scanner import check_api_security
+    findings = check_api_security("nonexistent.invalid.domain.test")
+    assert isinstance(findings, list)
+
+
 def test_report_engine():
     # Mock models using dictionary / object mapper
     class MockScan:
