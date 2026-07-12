@@ -245,6 +245,34 @@ export const fetchOsintFeeds = () => api.get('/osint/feeds').then(r => r.data);
 export const checkIpOsint = (ip) => api.get(`/osint/check/${ip}`).then(r => r.data);
 export const fetchUrlhaus = () => api.get('/osint/urlhaus').then(r => r.data);
 
+// ─── Attack Surface Management (ASM) ──────────────────────────────────────────
+export const triggerAsmScan = (targetDomain) =>
+  api.post('/attack-surface/scan', { target_domain: targetDomain }).then(r => r.data);
+
+export const fetchAsmScans = () =>
+  api.get('/attack-surface/scans').then(r => r.data);
+
+export const fetchAsmScan = (scanId) =>
+  api.get(`/attack-surface/scans/${scanId}`).then(r => r.data);
+
+export const fetchAsmAssets = () =>
+  api.get('/attack-surface/assets').then(r => r.data);
+
+export const fetchAsmFindings = () =>
+  api.get('/attack-surface/findings').then(r => r.data);
+
+export const createAsmSchedule = (targetDomain, frequency) =>
+  api.post('/attack-surface/schedule', { target_domain: targetDomain, frequency }).then(r => r.data);
+
+export const fetchAsmSchedules = () =>
+  api.get('/attack-surface/schedules').then(r => r.data);
+
+export const deleteAsmSchedule = (scheduleId) =>
+  api.delete(`/attack-surface/schedules/${scheduleId}`).then(r => r.data);
+
+export const fetchSecurityTimeline = () =>
+  api.get('/security-timeline').then(r => r.data);
+
 export const request = (url, options = {}) => {
   const method = options.method || 'get';
   let data = undefined;

@@ -1,6 +1,11 @@
 import numpy as np
-from tensorflow.keras.models import Model, load_model
-from tensorflow.keras.layers import Input, Dense, Dropout
+try:
+    from tensorflow.keras.models import Model, load_model
+    from tensorflow.keras.layers import Input, Dense, Dropout
+    TENSORFLOW_AVAILABLE = True
+except ImportError:
+    TENSORFLOW_AVAILABLE = False
+
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 import joblib
 import pandas as pd
@@ -14,6 +19,8 @@ def build_autoencoder(input_dim):
     """
     Builds a simple Autoencoder for anomaly detection.
     """
+    if not TENSORFLOW_AVAILABLE:
+        return None
     # Encoder
     input_layer = Input(shape=(input_dim,))
     encoder = Dense(32, activation="relu")(input_layer)
@@ -76,6 +83,8 @@ def train_and_save_model(data_path=os.path.join(_PROJECT_ROOT, 'data', 'sample_l
     return model
 
 def load_tf_model():
+    if not TENSORFLOW_AVAILABLE:
+        return None, None
     if os.path.exists(MODEL_PATH) and os.path.exists(ENCODER_PATH):
         try:
             model = load_model(MODEL_PATH)

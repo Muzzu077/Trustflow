@@ -78,6 +78,9 @@ services:
       TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
       LOG_COMPRESSION_AFTER_DAYS: ${LOG_COMPRESSION_AFTER_DAYS:-7}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://localhost,http://localhost:80}
+      ASM_MAX_WORKERS: ${ASM_MAX_WORKERS:-3}
+      ASM_SCAN_TIMEOUT: ${ASM_SCAN_TIMEOUT:-600}
     ports:
       - "8000:8000"
     depends_on:

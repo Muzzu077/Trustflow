@@ -150,8 +150,8 @@ test.describe('Admin route guard for non-admin', () => {
     await expect(page.locator('body')).toContainText(/access denied|admin/i);
   });
 
-  test('MLMetrics blocks non-admin', async ({ page }) => {
-    await page.goto('/ml-metrics');
+  test('AnomalyLab blocks non-admin', async ({ page }) => {
+    await page.goto('/anomaly-lab');
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).toContainText(/access denied|admin/i);
   });
@@ -199,11 +199,8 @@ test.describe('Admin pages render for admin', () => {
   test('ResponsePage renders', async ({ page }) => {
     await pageLoadsClean(page, '/response', /response|blocked|disabled|action/i);
   });
-  test('MLMetricsPage renders', async ({ page }) => {
-    await pageLoadsClean(page, '/ml-metrics', /precision|recall|model|metric|f1|confusion/i);
-  });
-  test('MLLabPage renders', async ({ page }) => {
-    await pageLoadsClean(page, '/ml-lab', /ensemble|train|zero[\s-]day|sequence|anomaly|model/i);
+  test('AnomalyLabPage renders', async ({ page }) => {
+    await pageLoadsClean(page, '/anomaly-lab', /anomaly|lab|zero[\s-]day|sequence|transformer/i);
   });
   test('PlaybooksPage renders', async ({ page }) => {
     await pageLoadsClean(page, '/playbooks', /playbook|trigger|attack|step/i);

@@ -74,7 +74,7 @@ from pydantic import BaseModel  # noqa: E402
 
 from src import metrics as _metrics  # noqa: E402
 
-from src.database import db, User, ApiKey, Application, NotificationPreference, Playbook, LogEvent, Asset, Vulnerability, Case, CaseComment, AuditLog  # noqa: E402
+from src.database import db, User, ApiKey, Application, NotificationPreference, Playbook, LogEvent, Asset, Vulnerability, Case, CaseComment, AuditLog, AsmFinding, Incident  # noqa: E402
 from src.auth import (  # noqa: E402
     hash_password, verify_password,
     create_access_token, create_refresh_token, create_mfa_token, decode_token,
@@ -2977,6 +2977,366 @@ def check_ip_osint_endpoint(ip: str, current_user: User = Depends(get_current_us
 @app.get("/api/osint/urlhaus")
 def get_urlhaus(current_user: User = Depends(get_current_user)):
     return {"data": fetch_urlhaus_recent()}
+
+
+# ─── Attack Surface Management (ASM) Schemas & Serializers ───────────────────
+
+class AsmScanRequest(BaseModel):
+    target_domain: str
+
+class AsmScheduleRequest(BaseModel):
+    target_domain: str
+    frequency: str
+
+def serialize_asm_scan(s) -> dict:
+    if s is None:
+        return None
+    return {
+        "id": s.id,
+        "target_domain": s.target_domain,
+        "status": s.status,
+        "progress": s.progress,
+        "score": s.score,
+        "grade": s.grade,
+        "findings_count": s.findings_count,
+        "started_at": s.started_at.isoformat() if s.started_at else None,
+        "completed_at": s.completed_at.isoformat() if s.completed_at else None,
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "tenant_id": s.tenant_id
+    }
+
+def serialize_asm_asset(a) -> dict:
+    if a is None:
+        return None
+    tech = []
+    if a.technology:
+        try:
+            tech = json.loads(a.technology) if isinstance(a.technology, str) else (a.technology or [])
+        except Exception:
+            tech = []
+    return {
+        "id": a.id,
+        "scan_id": a.scan_id,
+        "domain": a.domain,
+        "parent_domain": a.parent_domain,
+        "ip": a.ip,
+        "technology": tech,
+        "provider": a.provider,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        "first_seen": a.first_seen.isoformat() if a.first_seen else None,
+        "last_seen": a.last_seen.isoformat() if a.last_seen else None,
+        "tenant_id": a.tenant_id
+    }
+
+def serialize_asm_finding(f) -> dict:
+    if f is None:
+        return None
+    return {
+        "id": f.id,
+        "scan_id": f.scan_id,
+        "asset_id": f.asset_id,
+        "title": f.title,
+        "severity": f.severity,
+        "impact": f.impact,
+        "remediation": f.remediation,
+        "cvss_score": f.cvss_score,
+        "cve_id": f.cve_id,
+        "cwe_id": f.cwe_id,
+        "owasp_category": f.owasp_category,
+        "tool_name": f.tool_name,
+        "request_raw": f.request_raw,
+        "response_raw": f.response_raw,
+        "headers_raw": f.headers_raw,
+        "tool_output": f.tool_output,
+        "ai_explanation": f.ai_explanation,
+        "created_at": f.created_at.isoformat() if f.created_at else None,
+        "tenant_id": f.tenant_id
+    }
+
+def serialize_asm_schedule(s) -> dict:
+    if s is None:
+        return None
+    return {
+        "id": s.id,
+        "target_domain": s.target_domain,
+        "frequency": s.frequency,
+        "active": s.active,
+        "last_run": s.last_run.isoformat() if s.last_run else None,
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "tenant_id": s.tenant_id
+    }
+
+
+# ─── Attack Surface Management (ASM) API Endpoints ────────────────────────────
+
+@app.post("/api/attack-surface/scan")
+@app.post("/api/v1/attack-surface/scan")
+def trigger_asm_scan_endpoint(body: AsmScanRequest, current_user: User = Depends(get_current_user)):
+    target_domain = body.target_domain.strip() if body.target_domain else ""
+    if not target_domain:
+        raise HTTPException(status_code=400, detail="Target domain must be a non-empty string")
+    
+    from src.attack_surface.orchestrator import trigger_scan
+    try:
+        scan_id = trigger_scan(target_domain, tenant_id=current_user.id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    db.log_audit(
+        current_user.email,
+        "asm_trigger_scan",
+        detail=f"Triggered ASM scan for domain: {target_domain}",
+        tenant_id=current_user.id
+    )
+    return {"success": True, "scan_id": scan_id, "message": "Scan enqueued"}
+
+@app.get("/api/attack-surface/scans")
+@app.get("/api/v1/attack-surface/scans")
+def get_asm_scans_endpoint(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    scans = db.fetch_asm_scans(**ta)
+    return {"data": [serialize_asm_scan(s) for s in scans]}
+
+@app.get("/api/attack-surface/scans/{scan_id}")
+@app.get("/api/v1/attack-surface/scans/{scan_id}")
+def get_asm_scan_by_id_endpoint(scan_id: int, current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    scan = db.fetch_asm_scan_by_id(scan_id, **ta)
+    if not scan:
+        raise HTTPException(status_code=404, detail="ASM Scan not found")
+        
+    assets = db.fetch_asm_assets(**ta)
+    findings = db.fetch_asm_findings(**ta)
+    
+    scan_assets = [a for a in assets if a.scan_id == scan_id]
+    scan_findings = [f for f in findings if f.scan_id == scan_id]
+    
+    return {
+        "data": serialize_asm_scan(scan),
+        "assets": [serialize_asm_asset(a) for a in scan_assets],
+        "findings": [serialize_asm_finding(f) for f in scan_findings]
+    }
+
+@app.get("/api/attack-surface/assets")
+@app.get("/api/v1/attack-surface/assets")
+def get_asm_assets_endpoint(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    assets = db.fetch_asm_assets(**ta)
+    return {"data": [serialize_asm_asset(a) for a in assets]}
+
+@app.get("/api/attack-surface/findings")
+@app.get("/api/v1/attack-surface/findings")
+def get_asm_findings_endpoint(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    findings = db.fetch_asm_findings(**ta)
+    return {"data": [serialize_asm_finding(f) for f in findings]}
+
+@app.post("/api/attack-surface/schedule")
+@app.post("/api/v1/attack-surface/schedule")
+def insert_asm_schedule_endpoint(body: AsmScheduleRequest, current_user: User = Depends(get_current_user)):
+    target_domain = body.target_domain.strip() if body.target_domain else ""
+    if not target_domain:
+        raise HTTPException(status_code=400, detail="Target domain must be a non-empty string")
+    
+    frequency = body.frequency.strip().lower() if body.frequency else "weekly"
+    if frequency not in ("daily", "weekly", "monthly"):
+        raise HTTPException(status_code=400, detail="Frequency must be one of: daily, weekly, monthly")
+        
+    try:
+        sched = db.insert_asm_schedule(target_domain, frequency, tenant_id=current_user.id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    db.log_audit(
+        current_user.email,
+        "asm_insert_schedule",
+        detail=f"Created ASM schedule for domain: {target_domain} (Frequency: {frequency})",
+        tenant_id=current_user.id
+    )
+    return {"success": True, "data": serialize_asm_schedule(sched)}
+
+@app.get("/api/attack-surface/schedules")
+@app.get("/api/v1/attack-surface/schedules")
+def get_asm_schedules_endpoint(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    schedules = db.fetch_asm_schedules(**ta)
+    return {"data": [serialize_asm_schedule(s) for s in schedules]}
+
+@app.delete("/api/attack-surface/schedules/{schedule_id}")
+@app.delete("/api/v1/attack-surface/schedules/{schedule_id}")
+def delete_asm_schedule_endpoint(schedule_id: int, current_user: User = Depends(get_current_user)):
+    deleted = db.delete_asm_schedule(schedule_id, tenant_id=current_user.id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="ASM Schedule not found or unauthorized")
+        
+    db.log_audit(
+        current_user.email,
+        "asm_delete_schedule",
+        detail=f"Deleted ASM schedule ID: {schedule_id}",
+        tenant_id=current_user.id
+    )
+    return {"success": True, "message": "Schedule deleted"}
+
+@app.get("/api/attack-surface/scans/{scan_id}/report")
+@app.get("/api/v1/attack-surface/scans/{scan_id}/report")
+def get_asm_scan_report_endpoint(
+    scan_id: int,
+    format: str = Query("pdf"),
+    current_user: User = Depends(get_current_user)
+):
+    format = format.lower().strip()
+    if format not in ("pdf", "html", "json"):
+        raise HTTPException(status_code=400, detail="Invalid format. Must be one of: pdf, html, json")
+        
+    ta = _tenant_args(current_user)
+    scan = db.fetch_asm_scan_by_id(scan_id, **ta)
+    if not scan:
+        raise HTTPException(status_code=404, detail="ASM Scan not found")
+        
+    assets = db.fetch_asm_assets(**ta)
+    findings = db.fetch_asm_findings(**ta)
+    
+    scan_assets = [a for a in assets if a.scan_id == scan_id]
+    scan_findings = [f for f in findings if f.scan_id == scan_id]
+    
+    from src.attack_surface.report_engine import AsmReportEngine
+    engine = AsmReportEngine(scan, scan_assets, scan_findings)
+    
+    if format == "pdf":
+        try:
+            content = engine.generate_pdf()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to generate PDF report: {e}")
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename=asm_report_{scan_id}.pdf"}
+        )
+    elif format == "html":
+        try:
+            content = engine.generate_html()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to generate HTML report: {e}")
+        return Response(
+            content=content,
+            media_type="text/html",
+            headers={"Content-Disposition": f"attachment; filename=asm_report_{scan_id}.html"}
+        )
+    else:  # json
+        try:
+            content_dict = engine.generate_json()
+            content = json.dumps(content_dict)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to generate JSON report: {e}")
+        return Response(
+            content=content,
+            media_type="application/json",
+            headers={"Content-Disposition": f"attachment; filename=asm_report_{scan_id}.json"}
+        )
+
+
+@app.get("/api/security-timeline")
+@app.get("/api/v1/security-timeline")
+def get_security_timeline_endpoint(current_user: User = Depends(get_current_user)):
+    ta = _tenant_args(current_user)
+    
+    # 1. Retrieve ASM findings
+    asm_findings = db.fetch_asm_findings(**ta)
+    
+    # 2. Retrieve Incidents
+    incidents = db.fetch_incidents(**ta)
+    
+    # 3. Retrieve Audit Logs
+    session = db.Session()
+    try:
+        query = session.query(AuditLog)
+        if current_user.role != "admin":
+            query = query.filter(AuditLog.tenant_id == current_user.id)
+        audit_logs = query.order_by(AuditLog.timestamp.desc()).limit(100).all()
+        for log in audit_logs:
+            session.expunge(log)
+    finally:
+        session.close()
+
+    unified_timeline = []
+
+    # Map ASM Findings
+    for finding in asm_findings:
+        cvss = finding.cvss_score or 0.0
+        unified_timeline.append({
+            "timestamp": finding.created_at,
+            "phase": "before",
+            "title": f"Exposure Discovered: {finding.title}",
+            "description": f"Vulnerability detected via {finding.tool_name} on asset with CVSS {cvss}.",
+            "severity": finding.severity,
+            "risk_score": int(cvss * 10),
+            "meta": {
+                "tool": finding.tool_name,
+                "cve": finding.cve_id,
+                "cvss": cvss
+            }
+        })
+
+    # Map Incidents
+    for incident in incidents:
+        ts = getattr(incident, "created_at", None) or incident.timestamp
+        title_val = getattr(incident, "title", None) or incident.attack_type or incident.action or "Incident"
+        severity_val = getattr(incident, "severity", None)
+        if severity_val is None:
+            r_score = incident.risk_score or 0.0
+            if r_score >= 85:
+                severity_val = "Critical"
+            elif r_score >= 61:
+                severity_val = "High"
+            elif r_score >= 30:
+                severity_val = "Medium"
+            else:
+                severity_val = "Low"
+
+        unified_timeline.append({
+            "timestamp": ts,
+            "phase": "during",
+            "title": f"Threat Detected: {title_val}",
+            "description": f"SIEM alert triggered for user {incident.user} ({incident.attack_type}). Status: {incident.status}.",
+            "severity": severity_val,
+            "risk_score": incident.risk_score,
+            "meta": {
+                "user": incident.user,
+                "attack_type": incident.attack_type,
+                "status": incident.status
+            }
+        })
+
+    # Map Audit Logs
+    for audit_log in audit_logs:
+        action_val = audit_log.action or ""
+        is_soar = "soar" in action_val.lower()
+        unified_timeline.append({
+            "timestamp": audit_log.timestamp,
+            "phase": "after",
+            "title": f"Action Logged: {audit_log.action}",
+            "description": audit_log.detail or f"Administrative action by {audit_log.user} from IP {audit_log.ip_address}.",
+            "severity": "Medium" if is_soar else "Info",
+            "risk_score": 30 if is_soar else 10,
+            "meta": {
+                "user": audit_log.user,
+                "action": audit_log.action,
+                "ip": audit_log.ip_address
+            }
+        })
+
+    # Filter out items that have no timestamp
+    valid_events = [e for e in unified_timeline if e["timestamp"] is not None]
+    
+    # Sort descending by timestamp (newest first)
+    valid_events.sort(key=lambda x: x["timestamp"], reverse=True)
+
+    # Convert timestamps to string ISO-format for serialization
+    for event in valid_events:
+        if isinstance(event["timestamp"], datetime):
+            event["timestamp"] = event["timestamp"].isoformat()
+
+    return {"data": valid_events[:150]}
 
 
 if __name__ == "__main__":

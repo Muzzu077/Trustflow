@@ -306,6 +306,70 @@ class UebaProfile(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
+class AsmScan(Base):
+    __tablename__ = 'asm_scans'
+
+    id = Column(Integer, primary_key=True)
+    target_domain = Column(String, index=True, nullable=False)
+    status = Column(String, default="queued")  # queued, scanning, completed, failed
+    progress = Column(Integer, default=0)      # 0 to 100
+    score = Column(Integer, default=100)       # 0 to 100
+    grade = Column(String, default="A+")       # A+ to F
+    findings_count = Column(Integer, default=0)
+    started_at = Column(DateTime, default=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
+class AsmAsset(Base):
+    __tablename__ = 'asm_assets'
+
+    id = Column(Integer, primary_key=True)
+    scan_id = Column(Integer, ForeignKey('asm_scans.id', ondelete='CASCADE'), nullable=False, index=True)
+    domain = Column(String, index=True, nullable=False)
+    parent_domain = Column(String, index=True, nullable=True)  # for tree visualization
+    ip = Column(String, index=True, nullable=True)
+    technology = Column(Text, default="[]")  # JSON string representing detected technologies
+    provider = Column(String, nullable=True)  # Cloud provider
+    created_at = Column(DateTime, default=datetime.utcnow)
+    first_seen = Column(DateTime, default=datetime.utcnow)
+    last_seen = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
+class AsmFinding(Base):
+    __tablename__ = 'asm_findings'
+
+    id = Column(Integer, primary_key=True)
+    scan_id = Column(Integer, ForeignKey('asm_scans.id', ondelete='CASCADE'), nullable=False, index=True)
+    asset_id = Column(Integer, ForeignKey('asm_assets.id', ondelete='CASCADE'), nullable=True, index=True)
+    title = Column(String, nullable=False)
+    severity = Column(String, default="Low")  # Critical, High, Medium, Low
+    impact = Column(Text, nullable=True)
+    remediation = Column(Text, nullable=True)
+    cvss_score = Column(Float, default=0.0)
+    cve_id = Column(String, index=True, nullable=True)
+    cwe_id = Column(String, index=True, nullable=True)
+    owasp_category = Column(String, nullable=True)
+    tool_name = Column(String, nullable=False)
+    request_raw = Column(Text, nullable=True)
+    response_raw = Column(Text, nullable=True)
+    headers_raw = Column(Text, nullable=True)
+    tool_output = Column(Text, nullable=True)
+    ai_explanation = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
+class AsmSchedule(Base):
+    __tablename__ = 'asm_schedules'
+
+    id = Column(Integer, primary_key=True)
+    target_domain = Column(String, nullable=False)
+    frequency = Column(String, default="weekly")  # daily, weekly, monthly
+    active = Column(Boolean, default=True)
+    last_run = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
+
 class Database:
     def __init__(self):
         db_url = os.getenv("DATABASE_URL")
@@ -1470,6 +1534,296 @@ class Database:
                 except Exception:
                     pass
             return profiles
+        finally:
+            session.close()
+
+    # ─── ASM (Attack Surface Management) Helper Methods ──────────────────────
+
+    def insert_asm_scan(self, target_domain: str, tenant_id: int = None) -> AsmScan:
+        session = self.Session()
+        try:
+            scan = AsmScan(
+                target_domain=target_domain,
+                tenant_id=tenant_id
+            )
+            session.add(scan)
+            session.commit()
+            session.refresh(scan)
+            session.expunge(scan)
+            return scan
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_asm_scans(self, tenant_id: int = None, user_role: str = None) -> List[AsmScan]:
+        session = self.Session()
+        try:
+            query = session.query(AsmScan)
+            query = self._apply_tenant_filter(query, AsmScan, tenant_id, user_role)
+            results = query.order_by(AsmScan.created_at.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def fetch_asm_scan_by_id(self, scan_id: int, tenant_id: int = None, user_role: str = None) -> AsmScan:
+        session = self.Session()
+        try:
+            query = session.query(AsmScan).filter(AsmScan.id == scan_id)
+            query = self._apply_tenant_filter(query, AsmScan, tenant_id, user_role)
+            scan = query.first()
+            if scan:
+                session.expunge(scan)
+            return scan
+        finally:
+            session.close()
+
+    def update_asm_scan_status(self, scan_id: int, status: str, progress: int, score: int = None, grade: str = None, tenant_id: int = None) -> AsmScan:
+        session = self.Session()
+        try:
+            query = session.query(AsmScan).filter(AsmScan.id == scan_id)
+            if tenant_id is not None:
+                query = query.filter(AsmScan.tenant_id == tenant_id)
+            scan = query.first()
+            if not scan:
+                raise ValueError("AsmScan not found or unauthorized")
+            
+            scan.status = status
+            scan.progress = progress
+            if score is not None:
+                scan.score = score
+            if grade is not None:
+                scan.grade = grade
+            if status in ("completed", "failed"):
+                scan.completed_at = datetime.utcnow()
+            
+            session.commit()
+            session.refresh(scan)
+            session.expunge(scan)
+            return scan
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def insert_asm_asset(self, scan_id: int, domain: str, parent_domain: str = None, ip: str = None, technology: str = "[]", provider: str = None, tenant_id: int = None) -> AsmAsset:
+        session = self.Session()
+        try:
+            if tenant_id is not None:
+                scan = session.query(AsmScan).filter(AsmScan.id == scan_id, AsmScan.tenant_id == tenant_id).first()
+                if not scan:
+                    raise ValueError("AsmScan not found or unauthorized")
+            
+            existing = session.query(AsmAsset).filter(
+                AsmAsset.scan_id == scan_id, AsmAsset.domain == domain
+            ).first()
+            
+            if existing:
+                existing.parent_domain = parent_domain
+                existing.ip = ip
+                existing.technology = technology
+                existing.provider = provider
+                existing.last_seen = datetime.utcnow()
+                if tenant_id is not None:
+                    existing.tenant_id = tenant_id
+                asset = existing
+            else:
+                asset = AsmAsset(
+                    scan_id=scan_id,
+                    domain=domain,
+                    parent_domain=parent_domain,
+                    ip=ip,
+                    technology=technology,
+                    provider=provider,
+                    tenant_id=tenant_id
+                )
+                session.add(asset)
+            
+            session.commit()
+            session.refresh(asset)
+            session.expunge(asset)
+            return asset
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_asm_assets(self, tenant_id: int = None, user_role: str = None) -> List[AsmAsset]:
+        session = self.Session()
+        try:
+            query = session.query(AsmAsset)
+            query = self._apply_tenant_filter(query, AsmAsset, tenant_id, user_role)
+            results = query.order_by(AsmAsset.domain.asc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def insert_asm_finding(self, scan_id: int, title: str, severity: str, tool_name: str,
+                           asset_id: int = None, impact: str = None, remediation: str = None,
+                           cvss_score: float = 0.0, cve_id: str = None, cwe_id: str = None,
+                           owasp_category: str = None, request_raw: str = None,
+                           response_raw: str = None, headers_raw: str = None,
+                           tool_output: str = None, ai_explanation: str = None,
+                           tenant_id: int = None) -> AsmFinding:
+        session = self.Session()
+        try:
+            # Verify scan exists and matches tenant if tenant_id is provided
+            scan_query = session.query(AsmScan).filter(AsmScan.id == scan_id)
+            if tenant_id is not None:
+                scan_query = scan_query.filter(AsmScan.tenant_id == tenant_id)
+            scan = scan_query.first()
+            if not scan:
+                raise ValueError("AsmScan not found or unauthorized")
+
+            # Verify asset exists and matches tenant if asset_id and tenant_id are provided
+            if asset_id is not None:
+                asset_query = session.query(AsmAsset).filter(AsmAsset.id == asset_id)
+                if tenant_id is not None:
+                    asset_query = asset_query.filter(AsmAsset.tenant_id == tenant_id)
+                asset = asset_query.first()
+                if not asset:
+                    raise ValueError("AsmAsset not found or unauthorized")
+
+            # Check if matching finding already exists in this scan
+            query = session.query(AsmFinding).filter(
+                AsmFinding.scan_id == scan_id,
+                AsmFinding.title == title
+            )
+            if asset_id is not None:
+                query = query.filter(AsmFinding.asset_id == asset_id)
+            else:
+                query = query.filter(AsmFinding.asset_id.is_(None))
+
+            existing = query.first()
+
+            if existing:
+                existing.severity = severity
+                existing.tool_name = tool_name
+                existing.impact = impact
+                existing.remediation = remediation
+                existing.cvss_score = cvss_score
+                existing.cve_id = cve_id
+                existing.cwe_id = cwe_id
+                existing.owasp_category = owasp_category
+                existing.request_raw = request_raw
+                existing.response_raw = response_raw
+                existing.headers_raw = headers_raw
+                existing.tool_output = tool_output
+                existing.ai_explanation = ai_explanation
+                if tenant_id is not None:
+                    existing.tenant_id = tenant_id
+                finding = existing
+            else:
+                finding = AsmFinding(
+                    scan_id=scan_id,
+                    asset_id=asset_id,
+                    title=title,
+                    severity=severity,
+                    tool_name=tool_name,
+                    impact=impact,
+                    remediation=remediation,
+                    cvss_score=cvss_score,
+                    cve_id=cve_id,
+                    cwe_id=cwe_id,
+                    owasp_category=owasp_category,
+                    request_raw=request_raw,
+                    response_raw=response_raw,
+                    headers_raw=headers_raw,
+                    tool_output=tool_output,
+                    ai_explanation=ai_explanation,
+                    tenant_id=tenant_id
+                )
+                session.add(finding)
+                scan.findings_count = (scan.findings_count or 0) + 1
+
+            session.commit()
+            session.refresh(finding)
+            session.expunge(finding)
+            return finding
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_asm_findings(self, tenant_id: int = None, user_role: str = None) -> List[AsmFinding]:
+        session = self.Session()
+        try:
+            query = session.query(AsmFinding)
+            query = self._apply_tenant_filter(query, AsmFinding, tenant_id, user_role)
+            results = query.order_by(AsmFinding.created_at.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def insert_asm_schedule(self, target_domain: str, frequency: str, tenant_id: int = None) -> AsmSchedule:
+        session = self.Session()
+        try:
+            query = session.query(AsmSchedule).filter(AsmSchedule.target_domain == target_domain)
+            if tenant_id is not None:
+                query = query.filter(AsmSchedule.tenant_id == tenant_id)
+            else:
+                query = query.filter(AsmSchedule.tenant_id.is_(None))
+            existing = query.first()
+
+            if existing:
+                existing.frequency = frequency
+                existing.active = True
+                sched = existing
+            else:
+                sched = AsmSchedule(
+                    target_domain=target_domain,
+                    frequency=frequency,
+                    tenant_id=tenant_id
+                )
+                session.add(sched)
+
+            session.commit()
+            session.refresh(sched)
+            session.expunge(sched)
+            return sched
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def fetch_asm_schedules(self, tenant_id: int = None, user_role: str = None) -> List[AsmSchedule]:
+        session = self.Session()
+        try:
+            query = session.query(AsmSchedule)
+            query = self._apply_tenant_filter(query, AsmSchedule, tenant_id, user_role)
+            results = query.order_by(AsmSchedule.created_at.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def delete_asm_schedule(self, schedule_id: int, tenant_id: int = None) -> bool:
+        session = self.Session()
+        try:
+            query = session.query(AsmSchedule).filter(AsmSchedule.id == schedule_id)
+            if tenant_id is not None:
+                query = query.filter(AsmSchedule.tenant_id == tenant_id)
+            sched = query.first()
+            if not sched:
+                return False
+            session.delete(sched)
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            raise
         finally:
             session.close()
 

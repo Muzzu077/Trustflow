@@ -42,5 +42,12 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
-      - "3000:80"
+      # The frontend image runs nginx as a non-root user and listens on 8080.
+      # Mapping to container port 80 causes Dokploy/Caddy to return Bad Gateway.
+      - "3000:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped

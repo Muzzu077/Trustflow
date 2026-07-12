@@ -52,6 +52,12 @@ def patch_db(monkeypatch):
     import api.main as api_main
     monkeypatch.setattr(api_main, "db", tdb)
 
+    try:
+        import src.attack_surface.orchestrator as orchestrator
+        monkeypatch.setattr(orchestrator, "db", tdb)
+    except Exception:
+        pass
+
     return tdb
 
 
@@ -367,3 +373,135 @@ class TestPublicRoutes:
         resp = client.get("/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "healthy"
+
+
+# ─── Attack Surface Management Endpoints ─────────────────────────────────────
+
+class TestAttackSurfaceEndpoints:
+    def test_trigger_scan_validation_and_success(self, client, auth_headers):
+        # 1. Invalid domain check
+        resp = client.post("/api/attack-surface/scan", json={"target_domain": ""}, headers=auth_headers)
+        assert resp.status_code == 400
+        assert "non-empty" in resp.json()["detail"].lower()
+
+        # 2. Success scan trigger (returns scan ID)
+        resp = client.post("/api/attack-surface/scan", json={"target_domain": "example.com"}, headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["success"] is True
+        assert "scan_id" in data
+        assert data["message"] == "Scan enqueued"
+
+        # 3. Retrieve scans
+        resp_scans = client.get("/api/attack-surface/scans", headers=auth_headers)
+        assert resp_scans.status_code == 200
+        scans_data = resp_scans.json()["data"]
+        assert len(scans_data) > 0
+        assert scans_data[0]["target_domain"] == "example.com"
+
+    def test_get_scan_details_and_not_found(self, client, auth_headers):
+        # 1. Not found check
+        resp = client.get("/api/attack-surface/scans/99999", headers=auth_headers)
+        assert resp.status_code == 404
+
+        # 2. Create scan
+        resp_trigger = client.post("/api/attack-surface/scan", json={"target_domain": "test-details.com"}, headers=auth_headers)
+        scan_id = resp_trigger.json()["scan_id"]
+
+        # 3. Get scan details
+        resp_details = client.get(f"/api/attack-surface/scans/{scan_id}", headers=auth_headers)
+        assert resp_details.status_code == 200
+        details_data = resp_details.json()
+        assert details_data["data"]["id"] == scan_id
+        assert "assets" in details_data
+        assert "findings" in details_data
+
+    def test_get_assets_and_findings(self, client, auth_headers):
+        # Assets GET
+        resp_assets = client.get("/api/attack-surface/assets", headers=auth_headers)
+        assert resp_assets.status_code == 200
+        assert "data" in resp_assets.json()
+
+        # Findings GET
+        resp_findings = client.get("/api/attack-surface/findings", headers=auth_headers)
+        assert resp_findings.status_code == 200
+        assert "data" in resp_findings.json()
+
+    def test_schedule_management(self, client, auth_headers):
+        # 1. Trigger schedule creation
+        resp = client.post("/api/attack-surface/schedule", json={"target_domain": "sched.com", "frequency": "daily"}, headers=auth_headers)
+        assert resp.status_code == 200
+        sched_data = resp.json()["data"]
+        assert sched_data["target_domain"] == "sched.com"
+        assert sched_data["frequency"] == "daily"
+        sched_id = sched_data["id"]
+
+        # 2. Invalid frequency check
+        resp_bad = client.post("/api/attack-surface/schedule", json={"target_domain": "sched.com", "frequency": "yearly"}, headers=auth_headers)
+        assert resp_bad.status_code == 400
+
+        # 3. Retrieve schedules
+        resp_list = client.get("/api/attack-surface/schedules", headers=auth_headers)
+        assert resp_list.status_code == 200
+        schedules = resp_list.json()["data"]
+        assert any(s["id"] == sched_id for s in schedules)
+
+        # 4. Delete schedule
+        resp_del = client.delete(f"/api/attack-surface/schedules/{sched_id}", headers=auth_headers)
+        assert resp_del.status_code == 200
+        assert resp_del.json()["success"] is True
+
+        # 5. Delete non-existent schedule
+        resp_del_bad = client.delete(f"/api/attack-surface/schedules/{sched_id}", headers=auth_headers)
+        assert resp_del_bad.status_code == 404
+
+    def test_report_generation(self, client, auth_headers):
+        # 1. Non-existent scan report
+        resp_bad = client.get("/api/attack-surface/scans/99999/report?format=pdf", headers=auth_headers)
+        assert resp_bad.status_code == 404
+
+        # 2. Bad format check
+        resp_bad_format = client.get("/api/attack-surface/scans/99999/report?format=csv", headers=auth_headers)
+        assert resp_bad_format.status_code == 400
+
+        # 3. Create scan and test report formats
+        resp_trigger = client.post("/api/attack-surface/scan", json={"target_domain": "report-test.com"}, headers=auth_headers)
+        scan_id = resp_trigger.json()["scan_id"]
+
+        # PDF Report
+        resp_pdf = client.get(f"/api/attack-surface/scans/{scan_id}/report?format=pdf", headers=auth_headers)
+        assert resp_pdf.status_code == 200
+        assert "application/pdf" in resp_pdf.headers["content-type"]
+        assert "Content-Disposition" in resp_pdf.headers
+        assert len(resp_pdf.content) > 0
+
+        # HTML Report
+        resp_html = client.get(f"/api/attack-surface/scans/{scan_id}/report?format=html", headers=auth_headers)
+        assert resp_html.status_code == 200
+        assert "text/html" in resp_html.headers["content-type"]
+        assert len(resp_html.content) > 0
+
+        # JSON Report
+        resp_json = client.get(f"/api/attack-surface/scans/{scan_id}/report?format=json", headers=auth_headers)
+        assert resp_json.status_code == 200
+        assert "application/json" in resp_json.headers["content-type"]
+        assert "metadata" in resp_json.json()
+
+    def test_security_timeline(self, client, auth_headers):
+        # 1. Access security timeline endpoint
+        resp = client.get("/api/security-timeline", headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert isinstance(data, list)
+        
+        # 2. Check structure if findings/events exist
+        for item in data:
+            assert "timestamp" in item
+            assert "phase" in item
+            assert item["phase"] in ("before", "during", "after")
+            assert "title" in item
+            assert "description" in item
+            assert "severity" in item
+            assert "risk_score" in item
+            assert "meta" in item
+

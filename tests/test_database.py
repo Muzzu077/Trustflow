@@ -351,3 +351,139 @@ class TestAttackChains:
         ac = session.query(AttackChain).filter(AttackChain.chain_id == "chain-tenant").first()
         assert ac.tenant_id == sample_user.id
         session.close()
+
+
+# ─── ASM CRUD Tests ──────────────────────────────────────────────────────────
+
+class TestAsmCRUD:
+    def test_asm_scan_lifecycle(self, test_db, sample_user):
+        # 1. Insert scan
+        scan = test_db.insert_asm_scan("example.com", tenant_id=sample_user.id)
+        assert scan.target_domain == "example.com"
+        assert scan.tenant_id == sample_user.id
+        assert scan.status == "queued"
+        assert scan.progress == 0
+
+        # 2. Fetch scans
+        scans = test_db.fetch_asm_scans(tenant_id=sample_user.id)
+        assert len(scans) == 1
+        assert scans[0].id == scan.id
+
+        # Fetch scans tenant isolation
+        scans_other = test_db.fetch_asm_scans(tenant_id=999)
+        assert len(scans_other) == 0
+
+        # Fetch scans admin
+        scans_admin = test_db.fetch_asm_scans(tenant_id=sample_user.id, user_role="admin")
+        assert len(scans_admin) == 1
+
+        # 3. Fetch scan by ID
+        fetched = test_db.fetch_asm_scan_by_id(scan.id, tenant_id=sample_user.id)
+        assert fetched is not None
+        assert fetched.target_domain == "example.com"
+
+        # Fetch scan by ID isolation
+        fetched_isolated = test_db.fetch_asm_scan_by_id(scan.id, tenant_id=999)
+        assert fetched_isolated is None
+
+        # 4. Update scan status
+        updated = test_db.update_asm_scan_status(scan.id, "completed", 100, score=90, grade="A", tenant_id=sample_user.id)
+        assert updated.status == "completed"
+        assert updated.progress == 100
+        assert updated.score == 90
+        assert updated.grade == "A"
+        assert updated.completed_at is not None
+
+        # Update unauthorized tenant raises ValueError
+        with pytest.raises(ValueError):
+            test_db.update_asm_scan_status(scan.id, "failed", 50, tenant_id=999)
+
+    def test_asm_asset_lifecycle(self, test_db, sample_user):
+        scan = test_db.insert_asm_scan("testdomain.com", tenant_id=sample_user.id)
+        
+        # 1. Insert asset
+        asset = test_db.insert_asm_asset(
+            scan_id=scan.id,
+            domain="sub.testdomain.com",
+            parent_domain="testdomain.com",
+            ip="1.1.1.1",
+            technology='["Cloudflare"]',
+            provider="Cloudflare",
+            tenant_id=sample_user.id
+        )
+        assert asset.domain == "sub.testdomain.com"
+        assert asset.tenant_id == sample_user.id
+
+        # Insert asset with unauthorized tenant raises ValueError
+        with pytest.raises(ValueError):
+            test_db.insert_asm_asset(scan.id, "other.com", tenant_id=999)
+
+        # 2. Fetch assets
+        assets = test_db.fetch_asm_assets(tenant_id=sample_user.id)
+        assert len(assets) == 1
+        assert assets[0].domain == "sub.testdomain.com"
+
+        # Isolation
+        assert len(test_db.fetch_asm_assets(tenant_id=999)) == 0
+
+    def test_asm_finding_lifecycle(self, test_db, sample_user):
+        scan = test_db.insert_asm_scan("vulnerable.com", tenant_id=sample_user.id)
+        asset = test_db.insert_asm_asset(scan.id, "vulnerable.com", tenant_id=sample_user.id)
+
+        # 1. Insert finding
+        finding = test_db.insert_asm_finding(
+            scan_id=scan.id,
+            title="SQL Injection",
+            severity="Critical",
+            tool_name="Sqlmap",
+            asset_id=asset.id,
+            impact="Data exposure",
+            remediation="Use prepared statements",
+            cvss_score=9.8,
+            cve_id="CVE-2026-XXXX",
+            tenant_id=sample_user.id
+        )
+        assert finding.title == "SQL Injection"
+        assert finding.tenant_id == sample_user.id
+
+        # Check scan's findings count got incremented
+        session = test_db.Session()
+        from src.database import AsmScan
+        s = session.query(AsmScan).filter(AsmScan.id == scan.id).first()
+        assert s.findings_count == 1
+        session.close()
+
+        # Insert with unauthorized tenant raises
+        with pytest.raises(ValueError):
+            test_db.insert_asm_finding(scan.id, "XSS", "High", "Nuclei", tenant_id=999)
+
+        # 2. Fetch findings
+        findings = test_db.fetch_asm_findings(tenant_id=sample_user.id)
+        assert len(findings) == 1
+        assert findings[0].title == "SQL Injection"
+
+        assert len(test_db.fetch_asm_findings(tenant_id=999)) == 0
+
+    def test_asm_schedule_lifecycle(self, test_db, sample_user):
+        # 1. Insert schedule
+        sched = test_db.insert_asm_schedule("scheduled.com", "weekly", tenant_id=sample_user.id)
+        assert sched.target_domain == "scheduled.com"
+        assert sched.frequency == "weekly"
+        assert sched.tenant_id == sample_user.id
+
+        # 2. Fetch schedules
+        schedules = test_db.fetch_asm_schedules(tenant_id=sample_user.id)
+        assert len(schedules) == 1
+
+        assert len(test_db.fetch_asm_schedules(tenant_id=999)) == 0
+
+        # 3. Delete schedule
+        success = test_db.delete_asm_schedule(sched.id, tenant_id=sample_user.id)
+        assert success is True
+
+        # Verify deleted
+        assert len(test_db.fetch_asm_schedules(tenant_id=sample_user.id)) == 0
+
+        # Delete non-existent or wrong tenant returns False
+        assert test_db.delete_asm_schedule(sched.id, tenant_id=sample_user.id) is False
+

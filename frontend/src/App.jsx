@@ -28,7 +28,6 @@ const DashboardPage         = lazy(() => import('./pages/DashboardPage'));
 const IncidentsPage         = lazy(() => import('./pages/IncidentsPage'));
 const InvestigationPage     = lazy(() => import('./pages/InvestigationPage'));
 const AttackGraphPage       = lazy(() => import('./pages/AttackGraphPage'));
-const MLMetricsPage         = lazy(() => import('./pages/MLMetricsPage'));
 const ThreatIntelPage       = lazy(() => import('./pages/ThreatIntelPage'));
 const ResponsePage          = lazy(() => import('./pages/ResponsePage'));
 const PlaybooksPage         = lazy(() => import('./pages/PlaybooksPage'));
@@ -38,7 +37,7 @@ const ApplicationsPage      = lazy(() => import('./pages/ApplicationsPage'));
 const ApplicationDetailPage = lazy(() => import('./pages/ApplicationDetailPage'));
 const AdminUsersPage        = lazy(() => import('./pages/AdminUsersPage'));
 const NotificationsPage     = lazy(() => import('./pages/NotificationsPage'));
-const MLLabPage             = lazy(() => import('./pages/MLLabPage'));
+const AnomalyLabPage        = lazy(() => import('./pages/AnomalyLabPage'));
 const CompliancePage        = lazy(() => import('./pages/CompliancePage'));
 const PlaybookBuilderPage   = lazy(() => import('./pages/PlaybookBuilderPage'));
 const ThreatHuntingPage     = lazy(() => import('./pages/ThreatHuntingPage'));
@@ -71,8 +70,7 @@ const ROUTE_TITLES = {
   '/response':        { section: 'Developer',  title: 'SOAR Response' },
   '/playbooks':       { section: 'Developer',  title: 'Playbooks' },
   '/detection-lab':   { section: 'Admin',      title: 'Detection Lab' },
-  '/ml-metrics':      { section: 'Admin',      title: 'ML Engine' },
-  '/ml-lab':          { section: 'Admin',      title: 'ML Lab' },
+  '/anomaly-lab':     { section: 'Admin',      title: 'Anomaly Lab' },
   '/compliance':      { section: 'Admin',      title: 'Compliance' },
   '/admin/users':     { section: 'Admin',      title: 'Users' },
 };
@@ -270,8 +268,7 @@ function App() {
               <Route path="/response"     element={<ResponsePage user={user} />} />
               <Route path="/playbooks"    element={<PlaybooksPage user={user} />} />
 
-              <Route path="/ml-metrics"   element={<AdminOnly user={user}><MLMetricsPage /></AdminOnly>} />
-              <Route path="/ml-lab"       element={<AdminOnly user={user}><MLLabPage /></AdminOnly>} />
+              <Route path="/anomaly-lab"  element={<AdminOnly user={user}><AnomalyLabPage /></AdminOnly>} />
               <Route path="/compliance"   element={<AdminOnly user={user}><CompliancePage /></AdminOnly>} />
               <Route path="/admin/users"  element={<AdminOnly user={user}><AdminUsersPage /></AdminOnly>} />
 

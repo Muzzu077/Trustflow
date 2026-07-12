@@ -58,6 +58,22 @@ def _handle_job_entry(fields: dict, db) -> None:
     elif jtype == "retrain_force":
         from src.retraining import run_retraining
         run_retraining(force=True)
+    elif jtype == "asm_scan":
+        scan_id = data.get("scan_id")
+        target_domain = data.get("target_domain")
+        tenant_id = data.get("tenant_id")
+        if scan_id and target_domain:
+            from src.attack_surface.orchestrator import AsmOrchestrator
+            import threading
+            # Run the scan in a background thread to prevent blocking the stream listener
+            t = threading.Thread(
+                target=AsmOrchestrator.run_scan,
+                args=(scan_id, target_domain, tenant_id),
+                name=f"asm-scan-worker-{scan_id}"
+            )
+            t.daemon = True
+            t.start()
+
 
 
 _HANDLERS = {

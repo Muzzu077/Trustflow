@@ -5,7 +5,7 @@ import {
   LayoutDashboard, AppWindow, AlertTriangle, Network, Globe, Search,
   Key, Code, Bell, Workflow, Zap, Play,
   BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X,
-  Cpu, Laptop, Briefcase, Bot, Beaker,
+  Cpu, Laptop, Briefcase, Bot, Beaker, Clock,
 } from 'lucide-react';
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -24,6 +24,8 @@ const NAV = [
   { path: '/attack-graph', label: 'Kill Chain',      sub: 'Attack graph',         icon: Network,         group: 'operations' },
   { path: '/threat-intel', label: 'Threat Intel',    sub: 'IP reputation',        icon: Globe,           group: 'operations' },
   { path: '/hunting',      label: 'Threat Hunt',     sub: 'Historical search',    icon: Search,          group: 'operations' },
+  { path: '/attack-surface', label: 'Attack Surface', sub: 'Exposure & scans',     icon: Globe,          group: 'operations' },
+  { path: '/timeline',     label: 'Timeline',        sub: 'Unified kill-chain',   icon: Clock,           group: 'operations' },
   { path: '/copilot',      label: 'Security Copilot',sub: 'AI assistant',         icon: Bot,             group: 'operations' },
 
   { path: '/api-keys',        label: 'API Keys',     sub: 'Key management',   icon: Key,       group: 'developer' },
@@ -34,8 +36,7 @@ const NAV = [
   { path: '/playbooks',       label: 'Playbooks',    sub: 'SOAR flows',       icon: Play,      group: 'developer' },
 
   { path: '/detection-lab',label: 'Detection Lab', sub: 'Validation lab',  icon: Beaker,       group: 'admin', adminOnly: true },
-  { path: '/ml-metrics',   label: 'ML Engine',     sub: 'Model metrics',   icon: BarChart3,    group: 'admin', adminOnly: true },
-  { path: '/ml-lab',       label: 'ML Lab',        sub: 'Phase 2 models',  icon: FlaskConical, group: 'admin', adminOnly: true },
+  { path: '/anomaly-lab',  label: 'Anomaly Lab',   sub: 'Behavioral models',icon: FlaskConical, group: 'admin', adminOnly: true },
   { path: '/compliance',   label: 'Compliance',    sub: 'SOC 2 · ISO',     icon: ShieldCheck,  group: 'admin', adminOnly: true },
   { path: '/admin/users',  label: 'Users',         sub: 'Tenant admin',    icon: Users,        group: 'admin', adminOnly: true },
 ];
