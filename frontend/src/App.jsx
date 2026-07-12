@@ -46,6 +46,8 @@ const AssetsPage            = lazy(() => import('./pages/AssetsPage'));
 const CasesPage             = lazy(() => import('./pages/CasesPage'));
 const CopilotPage           = lazy(() => import('./pages/CopilotPage'));
 const DetectionLabPage      = lazy(() => import('./pages/DetectionLabPage'));
+const AttackSurfacePage     = lazy(() => import('./pages/AttackSurfacePage'));
+const SecurityTimelinePage  = lazy(() => import('./pages/SecurityTimelinePage'));
 
 import { authMe, authLogout } from './api/client';
 
@@ -63,6 +65,8 @@ const ROUTE_TITLES = {
   '/threat-intel':    { section: 'Operations', title: 'Threat Intel' },
   '/hunting':         { section: 'Operations', title: 'Threat Hunt' },
   '/copilot':         { section: 'Operations', title: 'Security Copilot' },
+  '/attack-surface':  { section: 'Operations', title: 'Attack Surface' },
+  '/timeline':        { section: 'Operations', title: 'Timeline' },
   '/api-keys':        { section: 'Developer',  title: 'API Keys' },
   '/integration':     { section: 'Developer',  title: 'Integration' },
   '/notifications':   { section: 'Developer',  title: 'Notifications' },
@@ -277,6 +281,8 @@ function App() {
               <Route path="/cases"         element={<CasesPage />} />
               <Route path="/copilot"       element={<CopilotPage />} />
               <Route path="/detection-lab" element={<AdminOnly user={user}><DetectionLabPage /></AdminOnly>} />
+              <Route path="/attack-surface" element={<AttackSurfacePage />} />
+              <Route path="/timeline"       element={<SecurityTimelinePage />} />
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

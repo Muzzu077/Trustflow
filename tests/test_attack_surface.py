@@ -66,20 +66,73 @@ def test_discovery_fallback():
     assert assets[0]["whois_data"]["registrar"] == "NameCheap, Inc."
 
 def test_scanner_findings():
-    # Test scanner on mock domain
-    findings = run_scanner("api.company.com", "52.112.98.12")
-    assert len(findings) > 0
-    
-    # Should contain exposed env vars finding
-    env_finding = [f for f in findings if "Exposed Environmental Variables" in f["title"]]
-    assert len(env_finding) == 1
-    assert env_finding[0]["severity"] == "Critical"
-    assert "DB_PASSWORD" in env_finding[0]["response_raw"]
-    
-    # Should contain SQL Injection finding
-    sqli_finding = [f for f in findings if "SQL Injection" in f["title"]]
-    assert len(sqli_finding) == 1
-    assert sqli_finding[0]["severity"] == "Critical"
+    """Test that scanner engines return properly structured findings."""
+    from src.attack_surface.scanner import (
+        check_security_headers, check_dns_security, check_exposed_files,
+        check_cors, check_open_ports, detect_technologies, check_ssl_tls,
+        _finding,
+    )
+
+    # Test the _finding helper produces valid structure
+    f = _finding(
+        "Test Finding", "High", 7.5, "TestTool",
+        cwe="CWE-89", owasp="A03:2021-Injection",
+        impact="Test impact", remediation="Test fix",
+    )
+    assert f["title"] == "Test Finding"
+    assert f["severity"] == "High"
+    assert f["cvss_score"] == 7.5
+    assert f["tool_name"] == "TestTool"
+    assert f["cwe_id"] == "CWE-89"
+    assert f["owasp_category"] == "A03:2021-Injection"
+    assert f["impact"] == "Test impact"
+    assert f["remediation"] == "Test fix"
+    # Optional fields default to None
+    assert f["cve_id"] is None
+    assert f["request_raw"] is None
+
+    # Test run_scanner returns a list (even on unreachable domains)
+    findings = run_scanner("localhost.invalid", "127.0.0.1")
+    assert isinstance(findings, list)
+    # Each finding should have required keys
+    for finding in findings:
+        assert "title" in finding
+        assert "severity" in finding
+        assert finding["severity"] in ("Critical", "High", "Medium", "Low", "Info")
+        assert "cvss_score" in finding
+        assert isinstance(finding["cvss_score"], (int, float))
+        assert "tool_name" in finding
+
+
+def test_security_header_structure():
+    """Test that check_security_headers returns well-formed findings."""
+    from src.attack_surface.scanner import check_security_headers
+    # Unreachable domain should return empty list, not crash
+    findings = check_security_headers("nonexistent.invalid.domain.test")
+    assert isinstance(findings, list)
+
+
+def test_dns_security_structure():
+    """Test that check_dns_security returns well-formed findings."""
+    from src.attack_surface.scanner import check_dns_security
+    # Test against a fake domain - should still produce findings
+    # (missing SPF/DMARC/DKIM) or gracefully return empty
+    findings = check_dns_security("nonexistent.invalid.domain.test")
+    assert isinstance(findings, list)
+    for f in findings:
+        assert "title" in f
+        assert "severity" in f
+        assert "tool_name" in f
+        assert f["tool_name"] == "TrustFlow DNS Analyzer"
+
+
+def test_ct_log_search():
+    """Test Certificate Transparency log search handles errors gracefully."""
+    from src.attack_surface.discovery import _search_ct_logs
+    # Unreachable domain should return None, not crash
+    result = _search_ct_logs("nonexistent.invalid.domain.test")
+    assert result is None or isinstance(result, list)
+
 
 def test_report_engine():
     # Mock models using dictionary / object mapper
@@ -197,6 +250,31 @@ def test_orchestrator_flow(test_db, monkeypatch):
     # Patch the orchestrator to use the test database
     monkeypatch.setattr("src.attack_surface.orchestrator.db", test_db)
     monkeypatch.setattr("src.attack_surface.scheduler.db", test_db)
+    
+    # Mock network-dependent functions to avoid real I/O in tests
+    def mock_discover(domain):
+        return [
+            {"domain": domain, "parent_domain": None, "ip": "127.0.0.1",
+             "provider": "Test", "technology": ["TestFramework"]},
+            {"domain": f"api.{domain}", "parent_domain": domain, "ip": "127.0.0.2",
+             "provider": "AWS", "technology": ["Python", "FastAPI"]},
+        ]
+    
+    def mock_scan(domain, ip):
+        return [
+            {"title": "Missing HSTS Header", "severity": "Medium",
+             "cvss_score": 5.4, "tool_name": "TrustFlow Header Analyzer",
+             "cve_id": None, "cwe_id": "CWE-319",
+             "owasp_category": "A05:2021-Security Misconfiguration",
+             "impact": "MitM downgrade attacks possible",
+             "remediation": "Add HSTS header",
+             "request_raw": f"HEAD / HTTP/1.1\nHost: {domain}",
+             "response_raw": "HTTP/1.1 200 OK",
+             "headers_raw": "Server: nginx", "tool_output": "Missing HSTS"},
+        ]
+    
+    monkeypatch.setattr("src.attack_surface.orchestrator.discover_assets", mock_discover)
+    monkeypatch.setattr("src.attack_surface.orchestrator.run_scanner", mock_scan)
     
     # Trigger scan
     # Let's run run_scan synchronously to test easily

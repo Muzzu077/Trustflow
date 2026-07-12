@@ -6,7 +6,7 @@ import {
   Globe, ShieldAlert, AlertTriangle, ShieldCheck, RefreshCw, Play, Trash2, 
   Plus, Calendar, Download, List, ExternalLink, FileText, ChevronDown, 
   ChevronRight, Info, Activity, Cpu, Clock, ArrowRight, Search, Server, 
-  HelpCircle, AlertCircle
+  AlertCircle
 } from 'lucide-react';
 import { 
   triggerAsmScan, fetchAsmScans, fetchAsmScan, fetchAsmAssets, 
@@ -629,7 +629,7 @@ export default function AttackSurfacePage() {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {Object.entries(openVulnsCount).map(([severity, count]) => (
-                    <div key={severity} style={{ display: 'flex', alignItems: 'center', justifyBreak: 'space-between', fontSize: '0.8rem' }}>
+                    <div key={severity} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                       <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: SEV_COLORS[severity], marginRight: 8 }} />
                       <span style={{ textTransform: 'capitalize', color: 'var(--text-secondary)', flexGrow: 1 }}>{severity}</span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)' }}>{count}</span>

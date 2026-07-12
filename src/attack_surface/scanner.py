@@ -1,54 +1,687 @@
 """
 TrustFlow Attack Surface Management — Scanner Engine
 
-Simulates or runs lightweight port/service scans, technology detection, 
-web headers scans, DNS validations, API security analysis, CVE/CWE matching, 
-and secret scanning.
+Implements real, passive security scanning engines:
+1. Security Header Analyzer   — checks CSP, HSTS, X-Frame-Options, etc.
+2. Exposed File Scanner        — probes for .env, .git, backups, API docs
+3. DNS Security Analyzer       — validates SPF, DMARC, DKIM records
+4. SSL/TLS Analyzer            — checks cert expiry, protocol versions
+5. Technology Detection        — fingerprints server, frameworks, CMS
+6. Port & Service Scanner      — detects exposed database / admin ports
+7. CORS Analyzer               — detects wildcard / reflective origins
 
-Includes rich mock vulnerability definitions for simulation fallback.
+All scanning is PASSIVE — no active exploitation, no payload injection.
+Every engine has try/except with graceful fallback.  Failures in one
+engine never crash the overall scan.
 """
 
-import socket
-import urllib.request
 import logging
-from typing import List, Dict, Any, Optional
+import re
+import socket
+import ssl
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("trustflow.asm.scanner")
 
-# Standard ports to check in real scan mode
+TIMEOUT = 5  # seconds for all network operations
+
+# ── Helpers ──────────────────────────────────────────────────────────
+
+def _headers_str(d: dict) -> str:
+    return "\n".join(f"{k}: {v}" for k, v in d.items())
+
+
+def _finding(title, severity, cvss, tool, *, cve=None, cwe=None,
+             owasp=None, impact=None, remediation=None,
+             request_raw=None, response_raw=None, headers_raw=None,
+             tool_output=None) -> Dict[str, Any]:
+    return {
+        "title": title,
+        "severity": severity,
+        "cvss_score": cvss,
+        "cve_id": cve,
+        "cwe_id": cwe,
+        "owasp_category": owasp,
+        "tool_name": tool,
+        "impact": impact,
+        "remediation": remediation,
+        "request_raw": request_raw,
+        "response_raw": response_raw,
+        "headers_raw": headers_raw,
+        "tool_output": tool_output,
+    }
+
+
+def _http_get(url: str, timeout: int = TIMEOUT):
+    """Safe HTTP GET returning (status, headers_dict, body_snippet)."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "TrustFlow-Security-Scanner/1.0",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            hdrs = dict(resp.info())
+            body = resp.read(8192).decode("utf-8", errors="ignore")
+            return resp.status, hdrs, body
+    except urllib.error.HTTPError as e:
+        hdrs = dict(e.headers) if e.headers else {}
+        body = e.read(4096).decode("utf-8", errors="ignore") if hasattr(e, "read") else ""
+        return e.code, hdrs, body
+    except Exception:
+        return None, {}, ""
+
+
+def _http_head(url: str, timeout: int = TIMEOUT):
+    """Safe HTTP HEAD returning (status, headers_dict)."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "TrustFlow-Security-Scanner/1.0",
+    }, method="HEAD")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, dict(resp.info())
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers) if e.headers else {}
+    except Exception:
+        return None, {}
+
+
+# ── Common port definitions ──────────────────────────────────────────
+
 COMMON_PORTS = {
-    22: "SSH",
-    80: "HTTP",
-    443: "HTTPS",
-    8080: "HTTP-ALT",
-    3306: "MySQL",
-    5432: "PostgreSQL",
-    27017: "MongoDB"
+    22:    "SSH",
+    80:    "HTTP",
+    443:   "HTTPS",
+    8080:  "HTTP-ALT",
+    8443:  "HTTPS-ALT",
+    3306:  "MySQL",
+    5432:  "PostgreSQL",
+    27017: "MongoDB",
+    6379:  "Redis",
+    9200:  "Elasticsearch",
 }
 
-def detect_http_banner(ip: str, port: int) -> tuple[Optional[str], Optional[Dict[str, str]]]:
-    """
-    Attempts to read HTTP banner and headers from a port.
-    Returns (server_header, all_headers).
-    """
-    scheme = "https" if port == 443 else "http"
+# Ports that are dangerous when publicly exposed
+DATABASE_PORTS = {3306, 5432, 27017, 6379, 9200}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 1. SECURITY HEADER ANALYZER
+# ═══════════════════════════════════════════════════════════════════
+
+REQUIRED_HEADERS = {
+    "Content-Security-Policy": {
+        "severity": "Medium", "cvss": 5.4, "cwe": "CWE-693",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "Without a Content Security Policy, the site is vulnerable to "
+                  "cross-site scripting (XSS) by allowing arbitrary script sources.",
+        "fix": "Add a Content-Security-Policy header that restricts script-src, "
+               "style-src, and default-src to trusted origins.",
+    },
+    "Strict-Transport-Security": {
+        "severity": "Medium", "cvss": 5.4, "cwe": "CWE-319",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "Browsers will not enforce HTTPS, leaving users vulnerable to "
+                  "man-in-the-middle downgrade attacks.",
+        "fix": "Add Strict-Transport-Security: max-age=63072000; "
+               "includeSubDomains; preload",
+    },
+    "X-Frame-Options": {
+        "severity": "Low", "cvss": 3.1, "cwe": "CWE-1021",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "The page can be embedded in frames on other sites, enabling "
+                  "clickjacking attacks.",
+        "fix": "Add X-Frame-Options: DENY or SAMEORIGIN header.",
+    },
+    "X-Content-Type-Options": {
+        "severity": "Low", "cvss": 3.1, "cwe": "CWE-693",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "Browsers may MIME-sniff responses, enabling XSS via content "
+                  "type confusion.",
+        "fix": "Add X-Content-Type-Options: nosniff header.",
+    },
+    "Referrer-Policy": {
+        "severity": "Low", "cvss": 2.6, "cwe": "CWE-200",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "Sensitive URL parameters may leak to third-party sites via "
+                  "the Referer header.",
+        "fix": "Add Referrer-Policy: strict-origin-when-cross-origin or "
+               "no-referrer.",
+    },
+    "Permissions-Policy": {
+        "severity": "Low", "cvss": 2.6, "cwe": "CWE-693",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "impact": "Embedded content may access camera, microphone, geolocation "
+                  "or payment APIs without restriction.",
+        "fix": "Add a Permissions-Policy header restricting unnecessary browser "
+               "features.",
+    },
+}
+
+# Headers whose mere PRESENCE discloses server information
+INFO_DISCLOSURE_HEADERS = {
+    "Server": {
+        "severity": "Info", "cvss": 0.0, "cwe": "CWE-200",
+        "impact": "Server version disclosure helps attackers fingerprint the stack.",
+        "fix": "Remove or obfuscate the Server response header.",
+    },
+    "X-Powered-By": {
+        "severity": "Low", "cvss": 2.6, "cwe": "CWE-200",
+        "impact": "Framework disclosure (e.g. PHP, Express) helps attackers "
+                  "target known vulnerabilities.",
+        "fix": "Remove the X-Powered-By header in your framework configuration.",
+    },
+}
+
+
+def check_security_headers(domain: str) -> List[Dict[str, Any]]:
+    """Fetch HTTP headers from the target and flag missing security headers."""
+    findings: List[Dict[str, Any]] = []
+    url = f"https://{domain}/"
+    status, headers = _http_head(url)
+    if status is None:
+        # Try HTTP fallback
+        url = f"http://{domain}/"
+        status, headers = _http_head(url)
+    if status is None:
+        logger.warning(f"Header check: could not reach {domain}")
+        return findings
+
+    headers_lower = {k.lower(): v for k, v in headers.items()}
+    raw = _headers_str(headers)
+
+    # Check missing required headers
+    for hdr_name, meta in REQUIRED_HEADERS.items():
+        if hdr_name.lower() not in headers_lower:
+            findings.append(_finding(
+                title=f"Missing {hdr_name} Header",
+                severity=meta["severity"],
+                cvss=meta["cvss"],
+                tool="TrustFlow Header Analyzer",
+                cwe=meta["cwe"],
+                owasp=meta.get("owasp"),
+                impact=meta["impact"],
+                remediation=meta["fix"],
+                request_raw=f"HEAD / HTTP/1.1\nHost: {domain}",
+                response_raw=f"HTTP/1.1 {status}\n{raw}",
+                headers_raw=raw,
+                tool_output=f"Header '{hdr_name}' is not present in the "
+                            f"response from {url}",
+            ))
+
+    # Check info-disclosing headers
+    for hdr_name, meta in INFO_DISCLOSURE_HEADERS.items():
+        value = headers_lower.get(hdr_name.lower())
+        if value:
+            findings.append(_finding(
+                title=f"Information Disclosure via {hdr_name} Header",
+                severity=meta["severity"],
+                cvss=meta["cvss"],
+                tool="TrustFlow Header Analyzer",
+                cwe=meta["cwe"],
+                owasp="A05:2021-Security Misconfiguration",
+                impact=meta["impact"],
+                remediation=meta["fix"],
+                request_raw=f"HEAD / HTTP/1.1\nHost: {domain}",
+                headers_raw=raw,
+                tool_output=f"{hdr_name}: {value}",
+            ))
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 2. EXPOSED FILE SCANNER
+# ═══════════════════════════════════════════════════════════════════
+
+SENSITIVE_PATHS = [
+    # (path, severity, cvss, title, cwe, owasp, impact, remediation)
+    ("/.env", "Critical", 9.8,
+     "Exposed Environmental Variables (.env)",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "Database credentials, API keys, and secrets may be fully exposed.",
+     "Block access to dotfiles in your web server config."),
+    ("/.git/config", "Critical", 9.1,
+     "Exposed Git Repository Configuration",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "Full source code and commit history can be reconstructed.",
+     "Block access to .git/ in your web server configuration."),
+    ("/.git/HEAD", "Critical", 9.1,
+     "Exposed Git HEAD Reference",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "Confirms a Git repository is publicly accessible for cloning.",
+     "Block access to .git/ in your web server configuration."),
+    ("/backup.zip", "High", 7.5,
+     "Exposed Backup Archive",
+     "CWE-530", "A05:2021-Security Misconfiguration",
+     "Backup archives may contain source code, configs, and credentials.",
+     "Remove backup files from web-accessible directories."),
+    ("/wp-config.php", "High", 7.5,
+     "Exposed WordPress Configuration",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "WordPress database credentials and auth keys may be exposed.",
+     "Ensure PHP files are processed by the server, not served raw."),
+    ("/server-status", "Medium", 5.3,
+     "Apache Server Status Page Exposed",
+     "CWE-200", "A05:2021-Security Misconfiguration",
+     "Reveals active connections, request URIs, and server metrics.",
+     "Restrict access to server-status with IP-based ACLs."),
+    ("/swagger.json", "Medium", 5.3,
+     "Exposed API Documentation (Swagger/OpenAPI)",
+     "CWE-200", "A05:2021-Security Misconfiguration",
+     "Complete API schema may aid attackers in finding attack vectors.",
+     "Restrict API documentation to authenticated internal users."),
+    ("/graphql", "Medium", 5.3,
+     "Exposed GraphQL Endpoint",
+     "CWE-200", "A08:2021-Software and Data Integrity Failures",
+     "Unrestricted introspection can reveal full data schema.",
+     "Disable GraphQL introspection in production."),
+    ("/.DS_Store", "Low", 2.6,
+     "Exposed macOS Directory Metadata (.DS_Store)",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "May reveal internal directory structure and filenames.",
+     "Block access to .DS_Store in web server configuration."),
+    ("/.htaccess", "Medium", 5.3,
+     "Exposed Apache Configuration (.htaccess)",
+     "CWE-538", "A05:2021-Security Misconfiguration",
+     "May reveal rewrite rules, authentication configs, and internal paths.",
+     "Ensure .htaccess files are not served by the web server."),
+]
+
+
+def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
+    """Probe common sensitive file paths and flag accessible ones."""
+    findings: List[Dict[str, Any]] = []
+
+    for path, severity, cvss, title, cwe, owasp, impact, fix in SENSITIVE_PATHS:
+        for scheme in ("https", "http"):
+            url = f"{scheme}://{domain}{path}"
+            try:
+                status, headers, body = _http_get(url, timeout=TIMEOUT)
+                if status is None:
+                    continue
+
+                # A 200 response (or 403 for .git which still confirms existence)
+                # with meaningful body suggests the file is accessible
+                if status == 200 and len(body.strip()) > 10:
+                    snippet = body[:500]
+                    findings.append(_finding(
+                        title=title,
+                        severity=severity,
+                        cvss=cvss,
+                        tool="TrustFlow File Scanner",
+                        cwe=cwe, owasp=owasp,
+                        impact=impact,
+                        remediation=fix,
+                        request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
+                        response_raw=f"HTTP/1.1 {status}\n\n{snippet}",
+                        headers_raw=_headers_str(headers),
+                        tool_output=f"Accessible at {url} — {len(body)} bytes "
+                                    f"returned",
+                    ))
+                    break  # found on this scheme, skip the other
+                elif status == 403 and ".git" in path:
+                    findings.append(_finding(
+                        title=f"Git Repository Detected (403 Forbidden)",
+                        severity="Medium", cvss=4.3,
+                        tool="TrustFlow File Scanner",
+                        cwe="CWE-538",
+                        owasp="A05:2021-Security Misconfiguration",
+                        impact="A .git directory exists but returns 403. "
+                               "Partial exposure or misconfiguration may "
+                               "still leak data.",
+                        remediation="Remove the .git directory from the web "
+                                    "root entirely.",
+                        request_raw=f"GET {path} HTTP/1.1\nHost: {domain}",
+                        headers_raw=_headers_str(headers),
+                        tool_output=f"403 Forbidden at {url} — .git dir exists",
+                    ))
+                    break
+            except Exception as e:
+                logger.debug(f"Exposed file check {url}: {e}")
+                continue
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 3. DNS SECURITY ANALYZER
+# ═══════════════════════════════════════════════════════════════════
+
+def check_dns_security(domain: str) -> List[Dict[str, Any]]:
+    """Check SPF, DMARC, and DKIM DNS records."""
+    findings: List[Dict[str, Any]] = []
+
+    try:
+        import dns.resolver
+    except ImportError:
+        logger.warning("dnspython not available — skipping DNS security checks")
+        return findings
+
+    # Extract base domain (strip subdomains for email-related checks)
+    parts = domain.split(".")
+    base_domain = ".".join(parts[-2:]) if len(parts) > 2 else domain
+
+    # --- SPF ---
+    try:
+        txt_records = dns.resolver.resolve(base_domain, "TXT")
+        spf_found = False
+        for rdata in txt_records:
+            txt = rdata.to_text().strip('"')
+            if "v=spf1" in txt:
+                spf_found = True
+                # Check for overly permissive +all
+                if "+all" in txt:
+                    findings.append(_finding(
+                        title="Overly Permissive SPF Record (+all)",
+                        severity="High", cvss=7.4,
+                        tool="TrustFlow DNS Analyzer",
+                        cwe="CWE-183",
+                        owasp="A05:2021-Security Misconfiguration",
+                        impact="SPF with +all allows any server to send email "
+                               "on behalf of this domain, enabling spoofing.",
+                        remediation="Change +all to ~all or -all in SPF record.",
+                        tool_output=f"SPF record: {txt}",
+                    ))
+                break
+        if not spf_found:
+            findings.append(_finding(
+                title="Missing SPF Record",
+                severity="Medium", cvss=5.3,
+                tool="TrustFlow DNS Analyzer",
+                cwe="CWE-183",
+                owasp="A05:2021-Security Misconfiguration",
+                impact="Without SPF, attackers can freely spoof emails from "
+                       "this domain for phishing attacks.",
+                remediation=f"Add a TXT record for {base_domain} with "
+                            f"'v=spf1 include:_spf.google.com ~all' "
+                            f"(adjust for your mail provider).",
+                tool_output=f"No SPF (v=spf1) record found for {base_domain}",
+            ))
+    except Exception as e:
+        logger.debug(f"SPF check for {base_domain}: {e}")
+
+    # --- DMARC ---
+    try:
+        dmarc_domain = f"_dmarc.{base_domain}"
+        dmarc_records = dns.resolver.resolve(dmarc_domain, "TXT")
+        dmarc_found = False
+        for rdata in dmarc_records:
+            txt = rdata.to_text().strip('"')
+            if "v=DMARC1" in txt:
+                dmarc_found = True
+                if "p=none" in txt:
+                    findings.append(_finding(
+                        title="DMARC Policy Set to 'none' (Monitor Only)",
+                        severity="Low", cvss=3.1,
+                        tool="TrustFlow DNS Analyzer",
+                        cwe="CWE-183",
+                        impact="DMARC is configured but in monitor mode only; "
+                               "spoofed emails are not rejected.",
+                        remediation="Upgrade DMARC policy from p=none to "
+                                    "p=quarantine or p=reject.",
+                        tool_output=f"DMARC record: {txt}",
+                    ))
+                break
+        if not dmarc_found:
+            findings.append(_finding(
+                title="Missing DMARC Record",
+                severity="High", cvss=7.4,
+                tool="TrustFlow DNS Analyzer",
+                cwe="CWE-183",
+                owasp="A05:2021-Security Misconfiguration",
+                impact="Without DMARC, there is no policy to reject spoofed "
+                       "emails, enabling phishing attacks against your domain.",
+                remediation=f"Add a TXT record at _dmarc.{base_domain} with "
+                            f"'v=DMARC1; p=reject; rua=mailto:dmarc@{base_domain}'",
+                tool_output=f"No DMARC record found at {dmarc_domain}",
+            ))
+    except dns.resolver.NXDOMAIN:
+        findings.append(_finding(
+            title="Missing DMARC Record",
+            severity="High", cvss=7.4,
+            tool="TrustFlow DNS Analyzer",
+            cwe="CWE-183",
+            owasp="A05:2021-Security Misconfiguration",
+            impact="Without DMARC, there is no policy to reject spoofed emails.",
+            remediation=f"Add a TXT record at _dmarc.{base_domain} with "
+                        f"'v=DMARC1; p=reject; rua=mailto:dmarc@{base_domain}'",
+            tool_output=f"NXDOMAIN for _dmarc.{base_domain} — no DMARC configured",
+        ))
+    except Exception as e:
+        logger.debug(f"DMARC check for {base_domain}: {e}")
+
+    # --- DKIM (common selectors) ---
+    dkim_selectors = ["default", "google", "selector1", "selector2", "k1", "mail"]
+    dkim_found = False
+    for sel in dkim_selectors:
+        try:
+            dkim_domain = f"{sel}._domainkey.{base_domain}"
+            dns.resolver.resolve(dkim_domain, "TXT")
+            dkim_found = True
+            break
+        except Exception:
+            continue
+
+    if not dkim_found:
+        findings.append(_finding(
+            title="No DKIM Record Found (Common Selectors)",
+            severity="Medium", cvss=5.3,
+            tool="TrustFlow DNS Analyzer",
+            cwe="CWE-345",
+            owasp="A05:2021-Security Misconfiguration",
+            impact="Without DKIM, email recipients cannot verify that messages "
+                   "genuinely originated from your mail servers.",
+            remediation="Configure DKIM signing in your mail server and publish "
+                        "the public key as a TXT record at "
+                        f"<selector>._domainkey.{base_domain}",
+            tool_output=f"Checked selectors: {', '.join(dkim_selectors)} — "
+                        f"none found for {base_domain}",
+        ))
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 4. SSL / TLS ANALYZER
+# ═══════════════════════════════════════════════════════════════════
+
+def check_ssl_tls(domain: str) -> List[Dict[str, Any]]:
+    """Check SSL certificate validity, expiry, and protocol support."""
+    findings: List[Dict[str, Any]] = []
+
+    try:
+        ctx = ssl.create_default_context()
+        with ctx.wrap_socket(socket.socket(), server_hostname=domain) as s:
+            s.settimeout(TIMEOUT)
+            s.connect((domain, 443))
+            cert = s.getpeercert()
+
+        # Check expiry
+        not_after_str = cert.get("notAfter", "")
+        if not_after_str:
+            not_after = datetime.strptime(not_after_str, "%b %d %H:%M:%S %Y %Z")
+            not_after = not_after.replace(tzinfo=timezone.utc)
+            days_left = (not_after - datetime.now(timezone.utc)).days
+
+            if days_left < 0:
+                findings.append(_finding(
+                    title="SSL Certificate Has Expired",
+                    severity="Critical", cvss=9.1,
+                    tool="TrustFlow TLS Analyzer",
+                    cwe="CWE-295",
+                    owasp="A02:2021-Cryptographic Failures",
+                    impact="Expired certificates cause browser warnings and "
+                           "break trust, and may indicate abandoned infrastructure.",
+                    remediation="Renew the SSL certificate immediately.",
+                    tool_output=f"Certificate expired {abs(days_left)} days ago "
+                                f"(notAfter: {not_after_str})",
+                ))
+            elif days_left < 30:
+                findings.append(_finding(
+                    title="SSL Certificate Expiring Soon",
+                    severity="High", cvss=7.4,
+                    tool="TrustFlow TLS Analyzer",
+                    cwe="CWE-295",
+                    impact=f"Certificate expires in {days_left} days. An outage "
+                           f"is imminent if not renewed.",
+                    remediation="Renew the SSL certificate before expiry. "
+                                "Consider using automated renewal (e.g. certbot).",
+                    tool_output=f"Certificate expires in {days_left} days "
+                                f"(notAfter: {not_after_str})",
+                ))
+            elif days_left < 90:
+                findings.append(_finding(
+                    title="SSL Certificate Expiring Within 90 Days",
+                    severity="Medium", cvss=4.3,
+                    tool="TrustFlow TLS Analyzer",
+                    cwe="CWE-295",
+                    impact=f"Certificate expires in {days_left} days.",
+                    remediation="Schedule certificate renewal.",
+                    tool_output=f"Certificate expires in {days_left} days "
+                                f"(notAfter: {not_after_str})",
+                ))
+
+        # Check hostname match
+        subject = dict(x[0] for x in cert.get("subject", []))
+        san_list = [entry[1] for entry in cert.get("subjectAltName", [])]
+        cn = subject.get("commonName", "")
+        all_names = [cn] + san_list
+
+        hostname_match = any(
+            domain == name or
+            (name.startswith("*.") and domain.endswith(name[1:]))
+            for name in all_names
+        )
+        if not hostname_match:
+            findings.append(_finding(
+                title="SSL Certificate Hostname Mismatch",
+                severity="High", cvss=7.4,
+                tool="TrustFlow TLS Analyzer",
+                cwe="CWE-295",
+                owasp="A02:2021-Cryptographic Failures",
+                impact="The certificate does not match the domain name, "
+                       "causing browser warnings and potential MitM risk.",
+                remediation=f"Reissue the certificate with {domain} in the "
+                            f"Subject Alternative Name (SAN) field.",
+                tool_output=f"Domain: {domain}, Cert CN: {cn}, "
+                            f"SANs: {', '.join(san_list)}",
+            ))
+
+    except ssl.SSLCertVerificationError as e:
+        findings.append(_finding(
+            title="SSL Certificate Verification Failed",
+            severity="High", cvss=7.4,
+            tool="TrustFlow TLS Analyzer",
+            cwe="CWE-295",
+            owasp="A02:2021-Cryptographic Failures",
+            impact="The SSL certificate is invalid (self-signed, expired, or "
+                   "untrusted CA), breaking encrypted communication.",
+            remediation="Use a certificate from a trusted Certificate Authority.",
+            tool_output=str(e),
+        ))
+    except Exception as e:
+        logger.debug(f"SSL check for {domain}: {e}")
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 5. TECHNOLOGY DETECTION
+# ═══════════════════════════════════════════════════════════════════
+
+TECH_SIGNATURES = {
+    # (regex_pattern, tech_name, category)
+    (r"wp-content|wp-includes|wordpress", "WordPress", "CMS"),
+    (r"drupal", "Drupal", "CMS"),
+    (r"joomla", "Joomla", "CMS"),
+    (r'<meta name="generator" content="([^"]+)"', None, "CMS/Framework"),
+    (r"react", "React", "Frontend"),
+    (r"angular", "Angular", "Frontend"),
+    (r"vue\.js|vuejs|vue\.min", "Vue.js", "Frontend"),
+    (r"next\.js|__next|_next/static", "Next.js", "Framework"),
+    (r"nuxt", "Nuxt.js", "Framework"),
+    (r"jquery", "jQuery", "Library"),
+    (r"bootstrap", "Bootstrap", "CSS Framework"),
+    (r"tailwindcss|tailwind", "Tailwind CSS", "CSS Framework"),
+}
+
+
+def detect_technologies(domain: str) -> List[Dict[str, Any]]:
+    """Fingerprint server and client-side technologies."""
+    findings: List[Dict[str, Any]] = []
+
+    url = f"https://{domain}/"
+    status, headers, body = _http_get(url)
+    if status is None:
+        url = f"http://{domain}/"
+        status, headers, body = _http_get(url)
+    if status is None:
+        return findings
+
+    detected_techs = []
+    headers_lower = {k.lower(): v for k, v in headers.items()}
+
+    # Server header
+    server = headers_lower.get("server")
+    if server:
+        detected_techs.append(f"Server: {server}")
+
+    # X-Powered-By
+    powered = headers_lower.get("x-powered-by")
+    if powered:
+        detected_techs.append(f"Framework: {powered}")
+
+    # Body signature matching
+    body_lower = body.lower()
+    for pattern, tech_name, category in TECH_SIGNATURES:
+        match = re.search(pattern, body_lower)
+        if match:
+            name = tech_name or match.group(1) if match.lastindex else tech_name
+            if name and name not in [t.split(": ", 1)[-1] for t in detected_techs]:
+                detected_techs.append(f"{category}: {name}")
+
+    if detected_techs:
+        findings.append(_finding(
+            title="Technology Stack Fingerprint",
+            severity="Info", cvss=0.0,
+            tool="TrustFlow Tech Detector",
+            cwe="CWE-200",
+            owasp="A05:2021-Security Misconfiguration",
+            impact="Technology disclosure aids attackers in targeting "
+                   "known framework vulnerabilities.",
+            remediation="Remove version numbers from Server and "
+                        "X-Powered-By headers where possible.",
+            headers_raw=_headers_str(headers),
+            tool_output="\n".join(detected_techs),
+        ))
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 6. PORT & SERVICE SCANNER
+# ═══════════════════════════════════════════════════════════════════
+
+def detect_http_banner(ip: str, port: int) -> tuple:
+    """Attempts to read HTTP banner and headers from a port."""
+    scheme = "https" if port in (443, 8443) else "http"
     url = f"{scheme}://{ip}:{port}/"
     try:
         req = urllib.request.Request(
-            url, 
-            headers={'User-Agent': 'TrustFlow-Security-Scanner/1.0'},
-            method='HEAD'
+            url,
+            headers={"User-Agent": "TrustFlow-Security-Scanner/1.0"},
+            method="HEAD",
         )
         with urllib.request.urlopen(req, timeout=3.0) as response:
             headers = dict(response.info())
             server = headers.get("Server") or headers.get("server")
             return server, headers
     except Exception:
-        # Fallback to direct socket banner grab
         try:
             with socket.create_connection((ip, port), timeout=2.0) as sock:
                 sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                banner = sock.recv(1024).decode('utf-8', errors='ignore')
+                banner = sock.recv(1024).decode("utf-8", errors="ignore")
                 for line in banner.splitlines():
                     if line.lower().startswith("server:"):
                         return line.split(":", 1)[1].strip(), {}
@@ -56,10 +689,9 @@ def detect_http_banner(ip: str, port: int) -> tuple[Optional[str], Optional[Dict
             pass
     return None, None
 
+
 def run_port_scan(ip: str) -> List[Dict[str, Any]]:
-    """
-    Performs a lightweight port scan on the target IP address.
-    """
+    """Lightweight port scan on the target IP."""
     open_ports = []
     if not ip or ip == "Unknown":
         return open_ports
@@ -74,208 +706,159 @@ def run_port_scan(ip: str) -> List[Dict[str, Any]]:
                     open_ports.append({
                         "port": port,
                         "service": service,
-                        "banner": banner or "Grab failed",
-                        "headers": headers or {}
+                        "banner": banner or "Unknown",
+                        "headers": headers or {},
                     })
         except Exception:
             pass
     return open_ports
 
-def get_simulated_findings(domain: str, ip: str) -> List[Dict[str, Any]]:
-    """
-    Generates rich, realistic mock vulnerabilities for simulation fallback.
-    These are mapped directly to domain prefixes (dev., admin., api., portal., jenkins., git.).
-    """
-    findings = []
 
-    # Helper to build headers string
-    def dict_to_headers(d: dict) -> str:
-        return "\n".join(f"{k}: {v}" for k, v in d.items())
+def check_open_ports(domain: str, ip: str) -> List[Dict[str, Any]]:
+    """Convert port scan results into security findings."""
+    findings: List[Dict[str, Any]] = []
+    open_ports = run_port_scan(ip)
 
-    domain_lower = domain.lower()
+    for port_info in open_ports:
+        port = port_info["port"]
+        service = port_info["service"]
+        banner = port_info["banner"]
 
-    # 1. Exposed Environmental Variables (.env) on api.*
-    if domain_lower.startswith("api."):
-        req_headers = {
-            "Host": domain,
-            "User-Agent": "TrustFlow-Security-Scanner/1.0",
-            "Accept": "*/*"
-        }
-        res_headers = {
-            "Server": "nginx/1.20.0",
-            "Content-Type": "text/plain",
-            "Content-Length": "142",
-            "Connection": "keep-alive"
-        }
-        findings.append({
-            "title": "Exposed Environmental Variables (.env)",
-            "severity": "Critical",
-            "cvss_score": 9.8,
-            "cve_id": "N/A",
-            "cwe_id": "CWE-538",
-            "owasp_category": "A05:2021-Security Misconfiguration",
-            "tool_name": "TrustFlow Secret Scanner",
-            "impact": "Exposures of raw database strings, credentials, and API keys can lead to complete server or data compromise.",
-            "remediation": "Restrict access to file types beginning with '.' in your web server configurations (e.g. Nginx, Apache) or move '.env' out of the web server document root directory.",
-            "request_raw": f"GET /.env HTTP/1.1\n{dict_to_headers(req_headers)}",
-            "response_raw": f"HTTP/1.1 200 OK\n{dict_to_headers(res_headers)}\n\nDB_CONNECTION=postgresql\nDB_HOST=db.internal\nDB_USER=trustflow_admin\nDB_PASSWORD=SuperSecretAdminPassword123!\nAWS_SECRET_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": f"Exposed sensitive file found at http://{domain}/.env containing 5 secrets."
-        })
-
-    # 2. SQL Injection on api.* or dev.*
-    if domain_lower.startswith("api.") or domain_lower.startswith("dev."):
-        req_headers = {
-            "Host": domain,
-            "User-Agent": "TrustFlow-Security-Scanner/1.0",
-            "Content-Type": "application/json",
-            "Content-Length": "48"
-        }
-        res_headers = {
-            "Server": "nginx/1.20.0",
-            "Content-Type": "application/json",
-            "Content-Length": "72",
-            "Connection": "keep-alive"
-        }
-        findings.append({
-            "title": "SQL Injection on Login Endpoint",
-            "severity": "Critical",
-            "cvss_score": 9.8,
-            "cve_id": "N/A",
-            "cwe_id": "CWE-89",
-            "owasp_category": "A03:2021-Injection",
-            "tool_name": "TrustFlow Web Scanner",
-            "impact": "An attacker can bypass authentication, read or modify database content, and potentially obtain remote code execution on the backend database server.",
-            "remediation": "Use parameterized queries or prepared statements in database calls. Ensure SQL queries are separated from application data.",
-            "request_raw": f"POST /api/v1/auth/login HTTP/1.1\n{dict_to_headers(req_headers)}\n\n{{\"username\": \"admin' OR 1=1--\", \"password\": \"foo\"}}",
-            "response_raw": f"HTTP/1.1 200 OK\n{dict_to_headers(res_headers)}\n\n{{\"status\": \"success\", \"user\": {{\"id\": 1, \"username\": \"admin\", \"role\": \"superuser\"}}}}",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": f"SQL Injection vulnerability validated on http://{domain}/api/v1/auth/login parameter 'username'."
-        })
-
-    # 3. Path Traversal & Remote Code Execution in Apache (CVE-2021-41773) on admin.*
-    if domain_lower.startswith("admin."):
-        req_headers = {
-            "Host": domain,
-            "User-Agent": "TrustFlow-Security-Scanner/1.0"
-        }
-        res_headers = {
-            "Server": "Apache/2.4.49",
-            "Content-Type": "text/plain",
-            "Content-Length": "43",
-            "Connection": "close"
-        }
-        findings.append({
-            "title": "Apache HTTP Server Path Traversal and Remote Code Execution (CVE-2021-41773)",
-            "severity": "High",
-            "cvss_score": 7.5,
-            "cve_id": "CVE-2021-41773",
-            "cwe_id": "CWE-22",
-            "owasp_category": "A06:2021-Vulnerable and Outdated Components",
-            "tool_name": "TrustFlow CVE Matcher",
-            "impact": "Unauthenticated path traversal can expose sensitive OS files like /etc/passwd. Additionally, if mod_cgi is enabled, this could lead to remote command execution.",
-            "remediation": "Update Apache HTTP Server to version 2.4.51 or higher immediately.",
-            "request_raw": f"GET /cgi-bin/%%32%65%%32%65/%%32%65%%32%65/%%32%65%%32%65/%%32%65%%32%65/etc/passwd HTTP/1.1\n{dict_to_headers(req_headers)}",
-            "response_raw": f"HTTP/1.1 200 OK\n{dict_to_headers(res_headers)}\n\nroot:x:0:0:root:/root:/bin/bash\nbin:x:1:1:bin:/bin:/sbin/nologin",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": f"Successfully read /etc/passwd using path traversal exploit on http://{domain}/cgi-bin/%%32%65%%32%65/..."
-        })
-
-    # 4. Outdated Nginx Version (CVE-2021-23017) on jenkins.*
-    if domain_lower.startswith("jenkins."):
-        res_headers = {
-            "Server": "nginx/1.20.0",
-            "Content-Type": "text/html",
-            "Connection": "keep-alive"
-        }
-        findings.append({
-            "title": "Outdated Nginx Version Vulnerable to Resolver Off-by-one (CVE-2021-23017)",
-            "severity": "Medium",
-            "cvss_score": 5.3,
-            "cve_id": "CVE-2021-23017",
-            "cwe_id": "CWE-193",
-            "owasp_category": "A06:2021-Vulnerable and Outdated Components",
-            "tool_name": "TrustFlow CVE Matcher",
-            "impact": "An off-by-one error in Nginx's DNS resolver module allows for memory corruption and potential denial of service or remote code execution via forged DNS responses.",
-            "remediation": "Upgrade Nginx to version 1.20.1, 1.21.0 or higher.",
-            "request_raw": f"GET / HTTP/1.1\nHost: {domain}",
-            "response_raw": f"HTTP/1.1 200 OK\n{dict_to_headers(res_headers)}",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": "Detected Outdated Nginx version: 1.20.0 (Vulnerable to CVE-2021-23017)"
-        })
-
-    # 5. Missing HTTP Strict Transport Security (HSTS) on root or portal
-    if domain_lower == domain_lower.split(".")[-2] + "." + domain_lower.split(".")[-1] or domain_lower.startswith("portal."):
-        res_headers = {
-            "Server": "nginx/1.20.0",
-            "Content-Type": "text/html",
-            "Content-Length": "612",
-            "Connection": "keep-alive",
-            "X-Frame-Options": "SAMEORIGIN",
-            "X-Content-Type-Options": "nosniff"
-        }
-        findings.append({
-            "title": "Missing HTTP Strict Transport Security (HSTS) Header",
-            "severity": "Low",
-            "cvss_score": 3.5,
-            "cve_id": "N/A",
-            "cwe_id": "CWE-319",
-            "owasp_category": "A05:2021-Security Misconfiguration",
-            "tool_name": "TrustFlow Web Scanner",
-            "impact": "Allows attackers to perform man-in-the-middle downgrade attacks to unencrypted HTTP protocols.",
-            "remediation": "Configure your web server to return the Strict-Transport-Security header (e.g. max-age=63072000; includeSubDomains; preload).",
-            "request_raw": f"GET / HTTP/1.1\nHost: {domain}",
-            "response_raw": f"HTTP/1.1 200 OK\n{dict_to_headers(res_headers)}",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": f"Validated missing Strict-Transport-Security response header on http://{domain}/"
-        })
-
-    # 6. GitLab Arbitrary File Read (CVE-2021-22205) on git.*
-    if domain_lower.startswith("git."):
-        req_headers = {
-            "Host": domain,
-            "User-Agent": "TrustFlow-Security-Scanner/1.0"
-        }
-        res_headers = {
-            "Server": "nginx",
-            "Content-Type": "text/html",
-            "Connection": "close"
-        }
-        findings.append({
-            "title": "GitLab Arbitrary File Read and RCE (CVE-2021-22205)",
-            "severity": "High",
-            "cvss_score": 8.5,
-            "cve_id": "CVE-2021-22205",
-            "cwe_id": "CWE-20",
-            "owasp_category": "A06:2021-Vulnerable and Outdated Components",
-            "tool_name": "TrustFlow CVE Matcher",
-            "impact": "An issue in GitLab's DjVu file parsing library allows attackers to perform unauthenticated remote execution of system commands.",
-            "remediation": "Update GitLab instances to patch versions 13.10.3, 13.9.6, or 13.8.8 immediately.",
-            "request_raw": f"POST /uploads/user HTTP/1.1\n{dict_to_headers(req_headers)}\n\n(Malicious DjVu format payload)",
-            "response_raw": f"HTTP/1.1 500 Internal Server Error\n{dict_to_headers(res_headers)}",
-            "headers_raw": dict_to_headers(res_headers),
-            "tool_output": "Detected GitLab version: 13.10.2 (Vulnerable to CVE-2021-22205 RCE)"
-        })
+        if port in DATABASE_PORTS:
+            findings.append(_finding(
+                title=f"Database Port Exposed: {port}/{service}",
+                severity="High", cvss=8.6,
+                tool="TrustFlow Port Scanner",
+                cwe="CWE-200",
+                owasp="A05:2021-Security Misconfiguration",
+                impact=f"{service} port {port} is publicly accessible. "
+                       f"Attackers can attempt authentication brute-force "
+                       f"or exploit database-specific vulnerabilities.",
+                remediation=f"Restrict {service} (port {port}) access to "
+                            f"internal networks using firewall rules.",
+                tool_output=f"Port {port}/{service} open on {ip} — "
+                            f"Banner: {banner}",
+            ))
+        elif port == 22:
+            findings.append(_finding(
+                title="SSH Service Exposed",
+                severity="Info", cvss=0.0,
+                tool="TrustFlow Port Scanner",
+                cwe="CWE-200",
+                impact="SSH is publicly accessible. Ensure key-based auth "
+                       "is enforced and password login is disabled.",
+                remediation="Restrict SSH to VPN or bastion host. Disable "
+                            "password authentication.",
+                tool_output=f"Port 22/SSH open on {ip} — Banner: {banner}",
+            ))
+        elif port in (8080, 8443):
+            findings.append(_finding(
+                title=f"Non-Standard Web Port Exposed: {port}",
+                severity="Low", cvss=2.6,
+                tool="TrustFlow Port Scanner",
+                cwe="CWE-200",
+                impact=f"Port {port} may expose development or admin "
+                       f"interfaces not intended for public access.",
+                remediation=f"Verify that port {port} serves intended content. "
+                            f"Consider routing through standard ports via "
+                            f"a reverse proxy.",
+                tool_output=f"Port {port}/{service} open on {ip} — "
+                            f"Banner: {banner}",
+            ))
 
     return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 7. CORS ANALYZER
+# ═══════════════════════════════════════════════════════════════════
+
+def check_cors(domain: str) -> List[Dict[str, Any]]:
+    """Check for overly permissive CORS configurations."""
+    findings: List[Dict[str, Any]] = []
+
+    test_origin = "https://evil-attacker.com"
+    url = f"https://{domain}/"
+
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "TrustFlow-Security-Scanner/1.0",
+            "Origin": test_origin,
+        }, method="GET")
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            acao = resp.headers.get("Access-Control-Allow-Origin", "")
+
+            if acao == "*":
+                findings.append(_finding(
+                    title="CORS Wildcard Origin Allowed",
+                    severity="Medium", cvss=5.4,
+                    tool="TrustFlow CORS Analyzer",
+                    cwe="CWE-942",
+                    owasp="A05:2021-Security Misconfiguration",
+                    impact="Any website can make cross-origin requests to this "
+                           "domain, potentially accessing sensitive data.",
+                    remediation="Restrict Access-Control-Allow-Origin to "
+                                "specific trusted origins.",
+                    request_raw=f"GET / HTTP/1.1\nHost: {domain}\n"
+                                f"Origin: {test_origin}",
+                    headers_raw=_headers_str(dict(resp.headers)),
+                    tool_output=f"Access-Control-Allow-Origin: *",
+                ))
+            elif acao == test_origin:
+                findings.append(_finding(
+                    title="CORS Reflects Arbitrary Origin",
+                    severity="High", cvss=7.4,
+                    tool="TrustFlow CORS Analyzer",
+                    cwe="CWE-942",
+                    owasp="A05:2021-Security Misconfiguration",
+                    impact="The server reflects any Origin header, allowing "
+                           "any website to make authenticated cross-origin "
+                           "requests and steal user data.",
+                    remediation="Validate the Origin header against a strict "
+                                "allowlist instead of reflecting it.",
+                    request_raw=f"GET / HTTP/1.1\nHost: {domain}\n"
+                                f"Origin: {test_origin}",
+                    headers_raw=_headers_str(dict(resp.headers)),
+                    tool_output=f"Server reflected attacker origin: {acao}",
+                ))
+    except Exception as e:
+        logger.debug(f"CORS check for {domain}: {e}")
+
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════
+# MAIN SCANNER ENTRYPOINT
+# ═══════════════════════════════════════════════════════════════════
 
 def run_scanner(domain: str, ip: str) -> List[Dict[str, Any]]:
     """
-    Main scanner entrypoint.
-    Runs port scan and tech identification. If results are empty or mocked, 
-    populates rich mock vulnerabilities.
+    Main scanner entrypoint — runs all scanning engines and merges findings.
+    Each engine is isolated: failures in one never block others.
     """
-    logger.info(f"Scanning asset: {domain} ({ip})")
-    
-    # Run a real (lightweight) port scan
-    ports_detected = run_port_scan(ip)
-    
-    # Fetch mock vulnerabilities if simulation fallback is desired or if no ports detected (indicating fallback target)
-    # To keep scans clean and UI rich, we combine actual port scan results with mock findings.
-    findings = get_simulated_findings(domain, ip)
-    
-    # Enhance findings with port scan data if any ports found
-    for port in ports_detected:
-        logger.info(f"Asset {domain} has open port: {port['port']} ({port['service']})")
-        
-    return findings
+    logger.info(f"Starting full scan of {domain} ({ip})")
+    all_findings: List[Dict[str, Any]] = []
+
+    engines = [
+        ("Security Headers", lambda: check_security_headers(domain)),
+        ("Exposed Files", lambda: check_exposed_files(domain)),
+        ("DNS Security", lambda: check_dns_security(domain)),
+        ("SSL/TLS", lambda: check_ssl_tls(domain)),
+        ("Technology Detection", lambda: detect_technologies(domain)),
+        ("Port Scan", lambda: check_open_ports(domain, ip)),
+        ("CORS", lambda: check_cors(domain)),
+    ]
+
+    for engine_name, engine_fn in engines:
+        try:
+            results = engine_fn()
+            if results:
+                logger.info(f"  [{engine_name}] found {len(results)} finding(s)")
+                all_findings.extend(results)
+            else:
+                logger.info(f"  [{engine_name}] clean")
+        except Exception as e:
+            logger.error(f"  [{engine_name}] engine failed: {e}", exc_info=True)
+
+    logger.info(f"Scan complete for {domain}: {len(all_findings)} total findings")
+    return all_findings

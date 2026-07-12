@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import json
 import logging
+import urllib.request
 from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger("trustflow.asm.discovery")
@@ -64,6 +65,34 @@ def _run_subfinder(domain: str) -> Optional[List[str]]:
             return subdomains
     except Exception as e:
         logger.warning(f"Failed to execute subfinder: {e}")
+    return None
+
+
+def _search_ct_logs(domain: str) -> Optional[List[str]]:
+    """
+    Queries Certificate Transparency logs via crt.sh to discover subdomains
+    that have had SSL certificates issued.
+    """
+    url = f"https://crt.sh/?q=%.{domain}&output=json"
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "TrustFlow-Security-Scanner/1.0",
+        })
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            subdomains = set()
+            for entry in data:
+                name_value = entry.get("name_value", "")
+                for name in name_value.split("\n"):
+                    name = name.strip().lower()
+                    # Skip wildcards and empty entries
+                    if name and not name.startswith("*.") and domain in name:
+                        subdomains.add(name)
+            if subdomains:
+                logger.info(f"CT logs returned {len(subdomains)} subdomains for {domain}")
+                return list(subdomains)
+    except Exception as e:
+        logger.debug(f"CT log search failed for {domain}: {e}")
     return None
 
 def _run_whois(domain: str) -> Dict[str, Any]:
@@ -129,7 +158,17 @@ def discover_assets(domain: str) -> List[Dict[str, Any]]:
     logger.info(f"Starting asset discovery for domain: {domain}")
     
     subdomains = _run_subfinder(domain)
+    ct_subdomains = _search_ct_logs(domain)
     whois_data = _run_whois(domain)
+    
+    # Merge subfinder + CT log results
+    all_subdomains = set()
+    if subdomains:
+        all_subdomains.update(subdomains)
+    if ct_subdomains:
+        all_subdomains.update(ct_subdomains)
+    # Always include the root domain itself
+    all_subdomains.add(domain)
     
     # DNS Resolver fallback
     dns_resolver_available = False
@@ -141,10 +180,10 @@ def discover_assets(domain: str) -> List[Dict[str, Any]]:
         
     assets = []
     
-    if subdomains:
+    if len(all_subdomains) > 1:  # More than just the root domain
         # Real discovery flow
-        logger.info(f"Subfinder returned {len(subdomains)} subdomains")
-        for sub in subdomains:
+        logger.info(f"Discovered {len(all_subdomains)} subdomains (subfinder + CT logs)")
+        for sub in all_subdomains:
             # Resolve IP
             ip = "Unknown"
             try:
