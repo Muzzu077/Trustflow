@@ -1,0 +1,275 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   TrustFlow — Editorial Primitives for authenticated pages
+   These classes upgrade the dashboard visually without requiring every page
+   to be rewritten. Load AFTER index.css so overrides take effect.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Type refresh for authenticated pages that keep light dashboard theme */
+.app-layout {
+  font-family: var(--ed-sans);
+}
+.app-layout h1, .app-layout h2, .app-layout h3,
+.app-layout .page-title, .app-layout .panel-title {
+  font-family: var(--ed-serif);
+  font-variation-settings: "opsz" 72, "SOFT" 20, "WONK" 0;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+.app-layout .page-title { font-size: clamp(1.6rem, 2.4vw, 2rem); line-height: 1.05; }
+
+/* ─── ed-card — unified card treatment ─────────────────────────────── */
+.ed-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--radius-md);
+  padding: 20px 22px;
+  transition: all 0.3s var(--ed-ease);
+  position: relative;
+  overflow: hidden;
+}
+.ed-card:hover {
+  border-color: var(--border-mid);
+  box-shadow: var(--shadow-md);
+}
+.ed-card + .ed-card { margin-top: 12px; }
+
+.ed-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-dim);
+}
+.ed-card-title {
+  font-family: var(--ed-serif);
+  font-variation-settings: "opsz" 72, "SOFT" 20, "WONK" 0;
+  font-size: 1.15rem;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+.ed-card-eyebrow {
+  font-family: var(--ed-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* ─── ed-section — magazine section header (numbered) ──────────────── */
+.ed-section {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 24px 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-mid);
+}
+.ed-section-num {
+  font-family: var(--ed-serif);
+  font-style: italic;
+  font-variation-settings: "opsz" 72, "SOFT" 100, "WONK" 1;
+  font-size: 1.3rem;
+  color: var(--accent);
+}
+.ed-section-title {
+  font-family: var(--ed-serif);
+  font-variation-settings: "opsz" 72, "SOFT" 20, "WONK" 0;
+  font-size: 1.35rem;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+  line-height: 1;
+}
+.ed-section-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--border-dim);
+  margin-left: 4px;
+}
+.ed-section-meta {
+  font-family: var(--ed-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* ─── ed-table — editorial data table ──────────────────────────────── */
+.ed-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ed-sans);
+  font-size: 0.88rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.ed-table thead th {
+  font-family: var(--ed-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-align: left;
+  padding: 12px 16px;
+  background: var(--bg-warm);
+  border-bottom: 1px solid var(--border-mid);
+}
+.ed-table tbody td {
+  padding: 14px 16px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-dim);
+  vertical-align: middle;
+}
+.ed-table tbody tr:last-child td { border-bottom: none; }
+.ed-table tbody tr:hover td { background: rgba(255,255,255,0.35); color: var(--text-primary); }
+.ed-table .ed-cell-num {
+  font-family: var(--ed-mono);
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  letter-spacing: 0.08em;
+}
+.ed-table .ed-cell-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* ─── ed-pill — status pills ───────────────────────────────────────── */
+.ed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--ed-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 100px;
+  border: 1px solid;
+}
+.ed-pill.ok    { color: var(--accent-green); border-color: rgba(5, 150, 105, 0.35); background: rgba(5, 150, 105, 0.08); }
+.ed-pill.warn  { color: var(--accent-amber); border-color: rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.08); }
+.ed-pill.hot   { color: var(--accent-red);   border-color: rgba(185, 28, 28, 0.35); background: rgba(185, 28, 28, 0.08); }
+.ed-pill.info  { color: var(--accent);       border-color: rgba(74, 93, 79, 0.35); background: rgba(74, 93, 79, 0.08); }
+.ed-pill.mute  { color: var(--text-muted);   border-color: var(--border-mid); background: transparent; }
+.ed-pill .dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+/* ─── ed-btn variants for dashboards ───────────────────────────────── */
+.app-layout .btn-primary,
+.app-layout .btn-accent {
+  font-family: var(--ed-sans);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  background: var(--text-primary);
+  color: var(--bg-warm);
+  border: none;
+  padding: 9px 18px;
+  border-radius: 0;
+  cursor: pointer;
+  transition: all 0.25s var(--ed-ease);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-layout .btn-primary:hover,
+.app-layout .btn-accent:hover {
+  background: var(--accent);
+  transform: translateY(-1px);
+}
+
+.app-layout .btn-outline,
+.app-layout .btn-ghost {
+  font-family: var(--ed-sans);
+  font-weight: 500;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-mid);
+  padding: 9px 16px;
+  border-radius: 0;
+  cursor: pointer;
+  transition: all 0.25s var(--ed-ease);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-layout .btn-outline:hover,
+.app-layout .btn-ghost:hover {
+  background: var(--text-primary);
+  color: var(--bg-warm);
+  border-color: var(--text-primary);
+}
+
+/* ─── ed-input — refined dashboard inputs ──────────────────────────── */
+.app-layout .input,
+.app-layout .ed-input {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-family: var(--ed-sans);
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  outline: none;
+  transition: all 0.25s var(--ed-ease);
+}
+.app-layout .input:focus,
+.app-layout .ed-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+  box-shadow: 0 0 0 3px rgba(74, 93, 79, 0.15);
+}
+
+/* ─── ed-empty — empty state ───────────────────────────────────────── */
+.ed-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 60px 40px;
+  text-align: center;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-mid);
+  border-radius: var(--radius-md);
+  background: var(--bg-warm);
+}
+.ed-empty-icon {
+  width: 44px; height: 44px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-mid);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-muted);
+  border-radius: 50%;
+}
+.ed-empty-title {
+  font-family: var(--ed-serif);
+  font-size: 1.15rem;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+.ed-empty-copy {
+  font-family: var(--ed-sans);
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  max-width: 380px;
+  line-height: 1.55;
+}
+
+/* ─── Global page enter animation ──────────────────────────────────── */
+.app-layout main .page-container,
+.app-layout main > .page-enter,
+.app-layout main > div {
+  animation: ed-page-enter 0.55s var(--ed-ease) both;
+}
+@keyframes ed-page-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}

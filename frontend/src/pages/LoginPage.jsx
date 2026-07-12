@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Shield, KeyRound, Mail, ArrowRight, ArrowLeft } from 'lucide-react';
-import { authLogin } from '../api/client';
+import { authLogin, authForgotPassword } from '../api/client';
 
 import '../design/editorial.css';
 import '../design/auth.css';
@@ -72,14 +72,31 @@ export default function LoginPage({ onLogin }) {
     setLoading(false);
   };
 
-  const handleForgotSubmit = (e) => {
+  const handleForgotSubmit = async (e) => {
     e.preventDefault();
     if (!forgotEmail) return;
     setLoading(true);
-    setTimeout(() => {
+    setError('');
+    try {
+      // Endpoint is intentionally silent about whether the email exists —
+      // we always show the same success state to prevent user enumeration.
+      await authForgotPassword(forgotEmail);
       setForgotSent(true);
-      setLoading(false);
-    }, 900);
+    } catch (err) {
+      // Only surface real errors (rate limits, network); otherwise stay silent.
+      const status = err.response?.status;
+      if (status === 429) {
+        setError('Too many attempts. Please wait a minute and try again.');
+        triggerShake();
+      } else if (status && status >= 500) {
+        setError('Server error — please try again in a moment.');
+        triggerShake();
+      } else {
+        // Treat non-500s as success to avoid leaking existence.
+        setForgotSent(true);
+      }
+    }
+    setLoading(false);
   };
 
   const mode = mfaRequired ? 'mfa' : showForgot ? 'forgot' : 'sign-in';

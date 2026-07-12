@@ -3,12 +3,14 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import './index.css';
 import './design/editorial.css';
 import './design/dashboard.css';
+import './design/primitives.css';
 
 // Eagerly loaded (auth shell + landing).
 import Sidebar from './components/Sidebar';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 
 // Public marketing/legal pages — lazy so first paint stays small.
 const PrivacyPage    = lazy(() => import('./pages/public/PrivacyPage'));
@@ -226,6 +228,7 @@ function App() {
             {/* Auth */}
             <Route path="/login" element={<LoginPage onLogin={handleLogin} />} />
             <Route path="/register" element={<RegisterPage onRegister={handleLogin} />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Public marketing/legal/docs pages */}
             <Route path="/privacy" element={<PrivacyPage />} />

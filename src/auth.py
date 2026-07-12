@@ -107,6 +107,43 @@ def create_mfa_token(user_id: int) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
+# ─── Password reset tokens ────────────────────────────────────────────────────
+# Short-lived JWT bound to the user's current password hash so a token
+# becomes invalid the moment the password is changed (single-use by design).
+PASSWORD_RESET_EXPIRE_MINUTES = 30
+
+
+def _reset_fingerprint(password_hash: str) -> str:
+    """A stable, short fingerprint of the current password so tokens self-invalidate on change."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def create_password_reset_token(user_id: int, email: str, password_hash: str) -> str:
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "type": "password_reset",
+        "fp": _reset_fingerprint(password_hash),
+        "exp": datetime.utcnow() + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+        "iat": datetime.utcnow(),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def verify_password_reset_token(token: str, current_password_hash: str) -> dict:
+    """
+    Validate a password-reset JWT. Raises HTTPException on any failure.
+    The token becomes single-use because the fingerprint stops matching
+    the moment the password changes.
+    """
+    payload = decode_token(token)
+    if payload.get("type") != "password_reset":
+        raise HTTPException(status_code=400, detail="Invalid reset token")
+    if payload.get("fp") != _reset_fingerprint(current_password_hash):
+        raise HTTPException(status_code=400, detail="This reset link has already been used")
+    return payload
+
+
 
 def decode_token(token: str) -> dict:
     try:

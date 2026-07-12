@@ -80,7 +80,10 @@ from src.auth import (  # noqa: E402
     create_access_token, create_refresh_token, create_mfa_token, decode_token,
     get_current_user, revoke_refresh_token, validate_refresh_token,
     require_admin, AuthenticationError, blacklist_token,
+    create_password_reset_token, verify_password_reset_token,
+    PASSWORD_RESET_EXPIRE_MINUTES,
 )
+from utils.mailer import send_email as _send_email_smtp, render_password_reset_email, is_configured as _mailer_configured  # noqa: E402
 from src.api_keys import generate_api_key, get_api_key_user  # noqa: E402
 from src.attack_graph import build_graph, graph_to_json, get_attack_chains  # noqa: E402
 from src.ml_engine import get_ml_metrics  # noqa: E402
@@ -719,6 +722,8 @@ _AUTH_RATE_LIMITS = {
     "login":    (int(os.getenv("AUTH_RATE_LIMIT_LOGIN", "10")), 60),
     "register": (int(os.getenv("AUTH_RATE_LIMIT_REGISTER", "5")), 300),
     "refresh":  (int(os.getenv("AUTH_RATE_LIMIT_REFRESH", "30")), 60),
+    "forgot":   (int(os.getenv("AUTH_RATE_LIMIT_FORGOT", "5")), 900),   # 5 / 15 min per IP
+    "reset":    (int(os.getenv("AUTH_RATE_LIMIT_RESET",  "10")), 900),  # 10 / 15 min per IP
 }
 
 
@@ -767,6 +772,147 @@ async def auth_register(body: RegisterRequest, request: Request):
         "access_token": access_token,
         "refresh_token": refresh_token,
     }
+
+# ─── Password Reset (Forgot Password) ────────────────────────────────────────
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str
+
+
+@app.post("/api/auth/forgot-password")
+async def auth_forgot_password(body: ForgotPasswordRequest, request: Request):
+    """
+    Kick off a password reset. Always returns the same generic 200 payload —
+    never leaks whether the email exists (enumeration protection).
+
+    If the email matches an active account AND SMTP is configured, we generate
+    a short-lived JWT bound to the current password hash and email the operator
+    a link back to /reset-password?token=<jwt>.
+    """
+    ip = _get_client_ip(request)
+    _enforce_auth_rate_limit(ip, "forgot")
+
+    generic = {
+        "ok": True,
+        "message": "If an account exists with that email, a reset link has been sent.",
+    }
+
+    email = (body.email or "").strip().lower()
+    if not email:
+        return generic
+
+    user = db.get_user_by_email(email)
+    # Silently do nothing on unknown / inactive accounts.
+    if not user or not user.is_active:
+        return generic
+
+    if not _mailer_configured():
+        # Log so operators can see why the flow silently succeeds.
+        logging.warning("forgot-password: SMTP not configured; refusing to send reset link for %s", email)
+        return generic
+
+    token = create_password_reset_token(user.id, user.email, user.password_hash)
+
+    # Build the reset URL from the incoming Origin header (works behind Nginx
+    # + Dokploy) with a safe fallback for local dev.
+    origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    if origin:
+        base = origin.rstrip("/")
+        # If the Referer includes a path, strip everything after the host.
+        try:
+            from urllib.parse import urlparse
+            u = urlparse(base)
+            base = f"{u.scheme}://{u.netloc}"
+        except Exception:
+            pass
+    else:
+        base = os.getenv("APP_BASE_URL", "http://localhost")
+
+    reset_url = f"{base}/reset-password?token={token}"
+
+    html, text = render_password_reset_email(
+        display_name=user.display_name or user.email,
+        reset_url=reset_url,
+        minutes_valid=PASSWORD_RESET_EXPIRE_MINUTES,
+    )
+    sent = _send_email_smtp(
+        to=user.email,
+        subject="Reset your TrustFlow access key",
+        html=html,
+        text=text,
+    )
+
+    await _log_auth_event(
+        email=email, ip=ip, action="forgot_password",
+        resource="/api/auth/forgot-password",
+        status="success" if sent else "failure",
+        tenant_id=user.id,
+        detail=f"Password reset link {'sent' if sent else 'attempted but SMTP failed'} for {email}",
+    )
+
+    return generic
+
+
+@app.post("/api/auth/reset-password")
+async def auth_reset_password(body: ResetPasswordRequest, request: Request):
+    """
+    Complete a password reset. Requires the JWT that was emailed in step 1.
+    The token is single-use because its fingerprint is bound to the current
+    password_hash, which changes as soon as we save the new one.
+    """
+    ip = _get_client_ip(request)
+    _enforce_auth_rate_limit(ip, "reset")
+    _validate_password(body.password)
+
+    # Decode without verifying fingerprint first so we can look up the user
+    # and then re-verify against their current password hash.
+    try:
+        peek = decode_token(body.token)
+    except HTTPException:
+        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+
+    if peek.get("type") != "password_reset":
+        raise HTTPException(status_code=400, detail="Invalid reset token")
+
+    user_id = int(peek.get("sub", 0))
+    user = db.get_user_by_id(user_id) if hasattr(db, "get_user_by_id") else None
+    if not user:
+        # Fall back: look up by email embedded in the token payload
+        user = db.get_user_by_email(peek.get("email", ""))
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="Invalid reset token")
+
+    # This will raise HTTPException 400 if the fingerprint doesn't match
+    # (i.e. the token has already been consumed).
+    verify_password_reset_token(body.token, user.password_hash)
+
+    # Persist new password.
+    new_hash = hash_password(body.password)
+    session = db.Session()
+    try:
+        from src.database import User as _User
+        u = session.get(_User, user.id)
+        if not u:
+            raise HTTPException(status_code=400, detail="Invalid reset token")
+        u.password_hash = new_hash
+        session.commit()
+    finally:
+        session.close()
+
+    await _log_auth_event(
+        email=user.email, ip=ip, action="reset_password",
+        resource="/api/auth/reset-password", status="success",
+        tenant_id=user.id,
+        detail=f"Password reset completed for {user.email}",
+    )
+
+    return {"ok": True, "message": "Password reset successful. You can now sign in with your new access key."}
+
 
 @app.post("/api/auth/login")
 async def auth_login(body: LoginRequest, request: Request):

@@ -99,6 +99,12 @@ export const authMe = () => api.get('/auth/me').then(r => r.data);
 export const authLogout = (refresh_token) =>
   api.post('/auth/logout', { refresh_token }).then(r => r.data);
 
+export const authForgotPassword = (email) =>
+  api.post('/auth/forgot-password', { email }).then(r => r.data);
+
+export const authResetPassword = (token, password) =>
+  api.post('/auth/reset-password', { token, password }).then(r => r.data);
+
 // ─── API Keys ────────────────────────────────────────────────────────────────
 
 export const fetchApiKeys = () => api.get('/keys').then(r => r.data);
