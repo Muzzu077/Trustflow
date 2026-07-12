@@ -82,7 +82,7 @@ export default function AssetsPage() {
       // We call backend with FormData. Since client.js request wrapper processes JSON stringify by default,
       // we'll make a direct fetch to preserve multipart/form-data.
       const tokens = JSON.parse(localStorage.getItem('tp_tokens') || '{}');
-      const resp = await fetch('/api/vulnerabilities/import', {
+      const resp = await fetch('/api/v1/vulnerabilities/import', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${tokens.access_token}`

@@ -25,10 +25,14 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 # and in production on Dokploy (API_URL=https://trustflowapi.welocalhost.com).
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 
-EXPOSE 80
+# Setup non-root execution for nginx
+RUN touch /var/run/nginx.pid && \
+    mkdir -p /var/cache/nginx /etc/nginx/conf.d /etc/nginx/templates && \
+    chown -R nginx:nginx /var/run/nginx.pid /usr/share/nginx/html /var/cache/nginx /etc/nginx/conf.d /etc/nginx/templates
 
-# nginx:alpine's official entrypoint already runs envsubst on /etc/nginx/templates/*.template
-# and writes the result to /etc/nginx/conf.d/ before launching nginx.
-# Default API_URL for local Docker Compose; override in Dokploy's Environment tab.
+USER nginx
+
+EXPOSE 8080
+
 ENV API_URL=http://api:8000
 CMD ["/bin/sh", "-c", "envsubst '${API_URL}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && nginx -g 'daemon off;'"]

@@ -15,60 +15,153 @@ Detections:
 import os
 import json
 import statistics
+import time
+import threading
 from datetime import datetime
-from collections import defaultdict
 from typing import List, Dict, Optional
+import redis
+from src.database import db
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
 UEBA_BASELINE_FILE = os.path.join(DATA_DIR, 'ueba_baselines.json')
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 
 class UEBAEngine:
     """
     Builds and updates per-user behavioral baselines.
     Scores anomalies in incoming events using statistical deviation detection.
+    Optimized with Redis cache + write batching & periodic DB flusher.
     """
 
     def __init__(self):
         self.baselines: Dict[str, dict] = {}
+        # Connect to Redis
+        try:
+            self.redis = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+            self.redis.ping()
+            self.use_redis = True
+        except Exception:
+            self.use_redis = False
+            self.redis = None
+
         self._load_baselines()
+        
+        # Start background periodic flusher
+        self._shutdown = False
+        self._flush_thread = threading.Thread(target=self._flush_loop, daemon=True)
+        self._flush_thread.start()
 
     def _load_baselines(self):
-        """Load stored baselines from disk."""
+        """Load stored baselines from PostgreSQL, falling back to disk JSON."""
+        try:
+            # 1. Try loading from Postgres
+            profiles = db.fetch_all_ueba_profiles()
+            if profiles:
+                for username, baseline_data in profiles:
+                    self.baselines[username] = baseline_data
+                    if self.use_redis:
+                        self.redis.set(f"tf:ueba:profile:{username}", json.dumps(baseline_data, default=str))
+                return
+        except Exception as e:
+            print(f"⚠️  Failed to load UEBA profiles from PostgreSQL: {e}")
+
+        # 2. Fallback to local JSON file
         try:
             if os.path.exists(UEBA_BASELINE_FILE):
                 with open(UEBA_BASELINE_FILE, 'r') as f:
-                    self.baselines = json.load(f)
-        except Exception:
-            self.baselines = {}
+                    data = json.load(f)
+                    for username, baseline_data in data.items():
+                        self.baselines[username] = baseline_data
+                        if self.use_redis:
+                            self.redis.set(f"tf:ueba:profile:{username}", json.dumps(baseline_data, default=str))
+        except Exception as e:
+            print(f"⚠️  Failed to load UEBA JSON backup: {e}")
 
-    def _save_baselines(self):
-        """Persist baselines to disk."""
-        try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(UEBA_BASELINE_FILE, 'w') as f:
-                json.dump(self.baselines, f, indent=2, default=str)
-        except Exception:
-            pass
+    def _save_baselines(self, user: str, tenant_id: int = None):
+        """Cache baselines in Redis and queue them in set for periodic flush."""
+        baseline = self.baselines[user]
+        # Clean defaults out of json dump serialization
+        if self.use_redis:
+            try:
+                self.redis.set(f"tf:ueba:profile:{user}", json.dumps(baseline, default=str))
+                self.redis.sadd("tf:ueba:dirty_users", user)
+                if tenant_id is not None:
+                    self.redis.set(f"tf:ueba:tenant:{user}", str(tenant_id))
+            except Exception as e:
+                print(f"⚠️  Redis UEBA save error: {e}")
+        else:
+            # Synchronous fallback to flat file
+            try:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                with open(UEBA_BASELINE_FILE, 'w') as f:
+                    json.dump(self.baselines, f, indent=2, default=str)
+            except Exception:
+                pass
+
+    def _flush_loop(self):
+        """Periodic flush loop executing every 5 seconds to sync Redis cache to PostgreSQL."""
+        while not self._shutdown:
+            time.sleep(5)
+            if self._shutdown:
+                break
+            if not self.use_redis:
+                continue
+            try:
+                dirty_users = self.redis.smembers("tf:ueba:dirty_users")
+                if not dirty_users:
+                    continue
+                for user in list(dirty_users):
+                    profile_json = self.redis.get(f"tf:ueba:profile:{user}")
+                    tenant_str = self.redis.get(f"tf:ueba:tenant:{user}")
+                    tenant_id = int(tenant_str) if tenant_str else None
+                    if profile_json:
+                        profile_data = json.loads(profile_json)
+                        db.save_ueba_profile(user, profile_data, tenant_id=tenant_id)
+                        self.redis.srem("tf:ueba:dirty_users", user)
+            except Exception as e:
+                print(f"⚠️  UEBA database flush failed: {e}")
 
     def _get_user_baseline(self, user: str) -> dict:
         if user not in self.baselines:
+            if self.use_redis:
+                try:
+                    cached = self.redis.get(f"tf:ueba:profile:{user}")
+                    if cached:
+                        self.baselines[user] = json.loads(cached)
+                        return self.baselines[user]
+                except Exception:
+                    pass
+            
+            # Initialize baseline structure
             self.baselines[user] = {
-                "login_hours":        defaultdict(int),       # hour -> count
-                "hour_distribution":  {},                     # hour -> count (for stats)
+                "login_hours":        {},
+                "hour_distribution":  {},
                 "avg_hour":           12.0,
                 "std_hour":           4.0,
-                "countries":          defaultdict(int),       # country -> count
-                "ip_subnets":         defaultdict(int),       # /24 subnet -> count
-                "resources":          defaultdict(int),       # resource -> count
-                "resource_counts":    {},                     # resource -> count (for new resource detection)
-                "action_counts":      {},                     # action -> count (for new action detection)
-                "roles":              defaultdict(int),       # role -> count
+                "countries":          {},
+                "ip_subnets":         {},
+                "resources":          {},
+                "resource_counts":    {},
+                "action_counts":      {},
+                "roles":              {},
                 "event_count":        0,
                 "last_country":       None,
                 "last_login_ts":      None,
             }
-        return self.baselines[user]
+        
+        # Ensure all required keys exist to avoid missing attributes
+        bl = self.baselines[user]
+        for key in ["login_hours", "countries", "ip_subnets", "resources", "roles", "resource_counts", "action_counts", "hour_distribution"]:
+            if key not in bl:
+                bl[key] = {}
+        if "event_count" not in bl:
+            bl["event_count"] = 0
+        if "avg_hour" not in bl:
+            bl["avg_hour"] = 12.0
+        if "std_hour" not in bl:
+            bl["std_hour"] = 4.0
+        return bl
 
     # ── Anomaly detections ──────────────────────────────────────────────────
 
@@ -254,6 +347,7 @@ class UEBAEngine:
         action   = event.get("action", "")
         hour     = event.get("hour", datetime.utcnow().hour)
         ts_str   = event.get("timestamp", datetime.utcnow().isoformat())
+        tenant_id = event.get("tenant_id")
 
         try:
             ts = datetime.fromisoformat(str(ts_str))
@@ -282,13 +376,13 @@ class UEBAEngine:
         self._update_baseline(baseline, hour, resource, action, country, ip, ts)
 
         self.baselines[user] = baseline
-        self._save_baselines()
+        self._save_baselines(user, tenant_id=tenant_id)
 
         return anomalies
 
     def get_user_profile(self, user: str) -> dict:
         """Return the baseline profile for a user."""
-        bl = self.baselines.get(user, {})
+        bl = self._get_user_baseline(user)
         return {
             "user":         user,
             "event_count":  bl.get("event_count", 0),
@@ -304,7 +398,19 @@ class UEBAEngine:
 
     def get_all_profiles(self) -> List[dict]:
         """Return all user profiles."""
+        if self.use_redis:
+            try:
+                # Query all profiles from DB to make sure we return all profiles
+                profiles = db.fetch_all_ueba_profiles()
+                return [self.get_user_profile(user) for user, _ in profiles]
+            except Exception:
+                pass
         return [self.get_user_profile(u) for u in self.baselines.keys()]
+
+    def shutdown(self):
+        self._shutdown = True
+        if self._flush_thread.is_alive():
+            self._flush_thread.join(timeout=1.0)
 
 
 # Module-level singleton

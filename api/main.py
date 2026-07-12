@@ -8,9 +8,38 @@ import os
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from dotenv import load_dotenv  # noqa: E402
-
+from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
+
+import logging
+import json
+
+class JSONFormatter(logging.Formatter):
+    def format(self, record):
+        log_record = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "message": record.getMessage(),
+            "module": record.module,
+            "filename": record.filename,
+            "lineno": record.lineno
+        }
+        if record.exc_info:
+            log_record["exc_info"] = self.formatException(record.exc_info)
+        return json.dumps(log_record)
+
+json_handler = logging.StreamHandler()
+json_handler.setFormatter(JSONFormatter())
+
+# Override default loggers with structured JSON logger
+for logger_name in ["uvicorn.access", "uvicorn.error", "fastapi"]:
+    l = logging.getLogger(logger_name)
+    l.handlers = [json_handler]
+    l.propagate = False
+
+root_logger = logging.getLogger()
+root_logger.addHandler(json_handler)
+root_logger.setLevel(logging.INFO)
 
 import asyncio  # noqa: E402
 import io  # noqa: E402
@@ -40,14 +69,17 @@ from fastapi import (  # noqa: E402
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import PlainTextResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
+
+from src import metrics as _metrics  # noqa: E402
 
 from src.database import db, User, ApiKey, Application, NotificationPreference, Playbook, LogEvent, Asset, Vulnerability, Case, CaseComment, AuditLog  # noqa: E402
 from src.auth import (  # noqa: E402
     hash_password, verify_password,
     create_access_token, create_refresh_token, create_mfa_token, decode_token,
     get_current_user, revoke_refresh_token, validate_refresh_token,
-    require_admin,
+    require_admin, AuthenticationError, blacklist_token,
 )
 from src.api_keys import generate_api_key, get_api_key_user  # noqa: E402
 from src.attack_graph import build_graph, graph_to_json, get_attack_chains  # noqa: E402
@@ -82,7 +114,7 @@ _revoked_access_tokens: set = set()
 def _tenant_args(user: User) -> dict:
     """Return tenant_id and user_role kwargs for DB queries."""
     if user is None:
-        return {"tenant_id": None, "user_role": "admin"}
+        raise AuthenticationError("Authentication required")
     return {"tenant_id": user.id, "user_role": user.role}
 
 # ─── Self-Logging: track TrustFlow's own auth events ────────────────────────
@@ -370,6 +402,82 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
+
+# ─── Request Metrics Middleware ──────────────────────────────────────────────
+@app.middleware("http")
+async def _record_request_metrics(request: Request, call_next):
+    """Increment counters and record latency for every HTTP request.
+
+    Uses the route template as a label instead of raw path so we don't blow
+    up cardinality with per-ID URLs (e.g. /api/incidents/12345).
+    """
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+    except Exception:
+        status = "500"
+        raise
+    finally:
+        elapsed = time.perf_counter() - t0
+        # Prefer FastAPI's matched route path over raw request.url.path (cardinality safe).
+        route = getattr(request.scope.get("route", None), "path", None) or request.url.path
+        labels = {"method": request.method, "path": route, "status": status}
+        _metrics.counter_inc(
+            "trustflow_http_requests_total",
+            "Total HTTP requests handled by the API",
+            labels=labels,
+        )
+        _metrics.histogram_observe(
+            "trustflow_http_request_duration_seconds",
+            elapsed,
+            "HTTP request duration in seconds",
+            labels={"method": request.method, "path": route},
+        )
+    return response
+
+
+# ─── Prometheus Metrics Endpoint ─────────────────────────────────────────────
+@app.get("/metrics", include_in_schema=False, response_class=PlainTextResponse)
+def prometheus_metrics():
+    """Prometheus scrape endpoint. No auth by design — scrape from a private network."""
+    return PlainTextResponse(
+        _metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+# ─── Modular Router Registration ──────────────────────────────────────────────
+from api.auth import router as auth_router
+from api.incidents import router as incidents_router
+from api.assets import router as assets_router
+from api.cases import router as cases_router
+from api.playbooks import router as playbooks_router
+from api.admin import router as admin_router
+from api.hunting import router as hunting_router
+from api.websocket import router as websocket_router
+from api.health import router as health_router
+
+# Include API v1 Versioned routers
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(incidents_router, prefix="/api/v1")
+app.include_router(assets_router, prefix="/api/v1")
+app.include_router(cases_router, prefix="/api/v1")
+app.include_router(playbooks_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")
+app.include_router(websocket_router, prefix="/api/v1")
+app.include_router(health_router, prefix="/api/v1")
+
+# Include backward-compatible routers
+app.include_router(auth_router, prefix="/api")
+app.include_router(incidents_router, prefix="/api")
+app.include_router(assets_router, prefix="/api")
+app.include_router(cases_router, prefix="/api")
+app.include_router(playbooks_router, prefix="/api")
+app.include_router(admin_router, prefix="/api")
+app.include_router(hunting_router, prefix="/api")
+app.include_router(websocket_router, prefix="/api")
+app.include_router(health_router, prefix="/api")
+
 # ─── Pydantic Schemas ─────────────────────────────────────────────────────────
 
 class StatusUpdate(BaseModel):
@@ -400,6 +508,10 @@ class LoginRequest(BaseModel):
     password: str
 
 class MfaVerifyRequest(BaseModel):
+    code: str
+
+class MfaDisableRequest(BaseModel):
+    password: str
     code: str
 
 class MfaLoginRequest(BaseModel):
@@ -750,7 +862,9 @@ async def mfa_verify(body: MfaVerifyRequest, current_user: User = Depends(get_cu
         
     import secrets
     backup_list = [secrets.token_hex(4) for _ in range(5)]
-    backup_str = ",".join(backup_list)
+    # Store hashed backup codes in database
+    hashed_list = [hash_password(c) for c in backup_list]
+    backup_str = ",".join(hashed_list)
     
     db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=backup_str)
     
@@ -760,7 +874,33 @@ async def mfa_verify(body: MfaVerifyRequest, current_user: User = Depends(get_cu
     }
 
 @app.post("/api/auth/mfa/disable")
-async def mfa_disable(current_user: User = Depends(get_current_user)):
+async def mfa_disable(body: MfaDisableRequest, current_user: User = Depends(get_current_user)):
+    import pyotp
+    user = db.get_user_by_id(current_user.id)
+    if not user or not user.mfa_enabled:
+        raise HTTPException(status_code=400, detail="MFA is not enabled")
+        
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Invalid password")
+        
+    verified = False
+    if user.mfa_secret:
+        totp = pyotp.TOTP(user.mfa_secret)
+        if totp.verify(body.code):
+            verified = True
+            
+    if not verified and user.mfa_backup_codes:
+        hashed_codes = [c.strip() for c in user.mfa_backup_codes.split(",") if c.strip()]
+        for h in hashed_codes:
+            if verify_password(body.code, h):
+                verified = True
+                hashed_codes.remove(h)
+                db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=",".join(hashed_codes))
+                break
+                
+    if not verified:
+        raise HTTPException(status_code=400, detail="Invalid verification or backup code")
+        
     db.update_user_mfa(current_user.id, mfa_enabled=False, mfa_secret="", mfa_backup_codes="")
     return {"message": "MFA has been successfully disabled"}
 
@@ -790,12 +930,14 @@ async def login_mfa(body: MfaLoginRequest, request: Request):
             verified = True
             
     if not verified and user.mfa_backup_codes:
-        codes = [c.strip() for c in user.mfa_backup_codes.split(",") if c.strip()]
-        if body.code in codes:
-            verified = True
-            is_backup = True
-            codes.remove(body.code)
-            db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=",".join(codes))
+        hashed_codes = [c.strip() for c in user.mfa_backup_codes.split(",") if c.strip()]
+        for h in hashed_codes:
+            if verify_password(body.code, h):
+                verified = True
+                is_backup = True
+                hashed_codes.remove(h)
+                db.update_user_mfa(user.id, mfa_enabled=True, mfa_backup_codes=",".join(hashed_codes))
+                break
             
     if not verified:
         await _log_auth_event(
@@ -861,7 +1003,7 @@ async def auth_logout(request: Request, body: LogoutRequest = Body(default=None)
     auth_header = request.headers.get("Authorization", "")
     token_user_email = "unknown"
     if auth_header.startswith("Bearer "):
-        _revoked_access_tokens.add(auth_header[7:])
+        blacklist_token(auth_header[7:])
         # Try to extract email from the JWT for logging
         try:
             import jwt
@@ -1713,7 +1855,8 @@ async def import_vulnerabilities(
                 cvss_score=v["cvss_score"],
                 severity=v["severity"],
                 description=v["description"],
-                remediation=v["remediation"]
+                remediation=v["remediation"],
+                tenant_id=current_user.id
             )
             imported_count += 1
         return {"success": True, "message": f"Successfully imported {imported_count} vulnerabilities from {scanner_type} scan"}
@@ -1766,11 +1909,12 @@ def update_case_route(case_id: int, body: CaseUpdateRequest, current_user: User 
 
 @app.post("/api/cases/{case_id}/comments")
 def add_comment_route(case_id: int, body: CommentCreateRequest, current_user: User = Depends(get_current_user)):
-    details = db.get_case_details(case_id, tenant_id=current_user.id if current_user.role != "admin" else None)
+    t_id = current_user.id if current_user.role != "admin" else None
+    details = db.get_case_details(case_id, tenant_id=t_id)
     if not details:
         raise HTTPException(status_code=404, detail="Case not found")
     
-    cc = db.add_case_comment(case_id, current_user.display_name or current_user.email, body.comment)
+    cc = db.add_case_comment(case_id, current_user.display_name or current_user.email, body.comment, tenant_id=t_id)
     return serialize_case_comment(cc)
 
 # Security Copilot Endpoints

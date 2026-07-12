@@ -6,6 +6,10 @@ import os
 import sys
 import pytest
 
+# Setup test environment variables
+os.environ["JWT_SECRET_KEY"] = "test-jwt-secret-key-that-is-at-least-64-characters-long-for-hmac-sha256"
+
+
 # Ensure project root is on the path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if PROJECT_ROOT not in sys.path:

@@ -9,7 +9,8 @@ def correlate_threat_intel(
     domain: Optional[str] = None,
     url: Optional[str] = None,
     hash_val: Optional[str] = None,
-    db: Any = None
+    db: Any = None,
+    tenant_id: Optional[int] = None
 ) -> dict:
     """
     Correlates threat intelligence from local IOC database, cached STIX/TAXII,
@@ -29,7 +30,7 @@ def correlate_threat_intel(
     # 1. Query local IOC Database
     if db and hasattr(db, 'match_iocs'):
         try:
-            local_matches = db.match_iocs(ip=ip, domain=domain, hash_val=hash_val, url=url)
+            local_matches = db.match_iocs(ip=ip, domain=domain, hash_val=hash_val, url=url, tenant_id=tenant_id)
             if local_matches:
                 for match in local_matches:
                     is_malicious = True

@@ -1,35 +1,115 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import './index.css';
+import './design/editorial.css';
+import './design/dashboard.css';
 
+// Eagerly loaded (auth shell + landing).
 import Sidebar from './components/Sidebar';
+import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
-import DashboardPage from './pages/DashboardPage';
-import IncidentsPage from './pages/IncidentsPage';
-import InvestigationPage from './pages/InvestigationPage';
-import AttackGraphPage from './pages/AttackGraphPage';
-import MLMetricsPage from './pages/MLMetricsPage';
-import ThreatIntelPage from './pages/ThreatIntelPage';
-import ResponsePage from './pages/ResponsePage';
-import PlaybooksPage from './pages/PlaybooksPage';
-import ApiKeysPage from './pages/ApiKeysPage';
-import IntegrationGuidePage from './pages/IntegrationGuidePage';
-import LandingPage from './pages/LandingPage';
-import ApplicationsPage from './pages/ApplicationsPage';
-import ApplicationDetailPage from './pages/ApplicationDetailPage';
-import AdminUsersPage from './pages/AdminUsersPage';
-import NotificationsPage from './pages/NotificationsPage';
-import MLLabPage from './pages/MLLabPage';
-import CompliancePage from './pages/CompliancePage';
-import PlaybookBuilderPage from './pages/PlaybookBuilderPage';
-import ThreatHuntingPage from './pages/ThreatHuntingPage';
-import EDRPage from './pages/EDRPage';
-import AssetsPage from './pages/AssetsPage';
-import CasesPage from './pages/CasesPage';
-import CopilotPage from './pages/CopilotPage';
-import DetectionLabPage from './pages/DetectionLabPage';
+
+// Public marketing/legal pages — lazy so first paint stays small.
+const PrivacyPage    = lazy(() => import('./pages/public/PrivacyPage'));
+const TermsPage      = lazy(() => import('./pages/public/TermsPage'));
+const SecurityPage   = lazy(() => import('./pages/public/SecurityPage'));
+const DisclosurePage = lazy(() => import('./pages/public/DisclosurePage'));
+const DocsPage       = lazy(() => import('./pages/public/DocsPage'));
+const BenchmarksPage = lazy(() => import('./pages/public/BenchmarksPage'));
+const StatusPage     = lazy(() => import('./pages/public/StatusPage'));
+const RoadmapPage    = lazy(() => import('./pages/public/RoadmapPage'));
+
+// Authenticated dashboard pages — lazy so anonymous landing visitors
+// don't pull in recharts / d3 / three.js / framer for pages they can't reach.
+const DashboardPage         = lazy(() => import('./pages/DashboardPage'));
+const IncidentsPage         = lazy(() => import('./pages/IncidentsPage'));
+const InvestigationPage     = lazy(() => import('./pages/InvestigationPage'));
+const AttackGraphPage       = lazy(() => import('./pages/AttackGraphPage'));
+const MLMetricsPage         = lazy(() => import('./pages/MLMetricsPage'));
+const ThreatIntelPage       = lazy(() => import('./pages/ThreatIntelPage'));
+const ResponsePage          = lazy(() => import('./pages/ResponsePage'));
+const PlaybooksPage         = lazy(() => import('./pages/PlaybooksPage'));
+const ApiKeysPage           = lazy(() => import('./pages/ApiKeysPage'));
+const IntegrationGuidePage  = lazy(() => import('./pages/IntegrationGuidePage'));
+const ApplicationsPage      = lazy(() => import('./pages/ApplicationsPage'));
+const ApplicationDetailPage = lazy(() => import('./pages/ApplicationDetailPage'));
+const AdminUsersPage        = lazy(() => import('./pages/AdminUsersPage'));
+const NotificationsPage     = lazy(() => import('./pages/NotificationsPage'));
+const MLLabPage             = lazy(() => import('./pages/MLLabPage'));
+const CompliancePage        = lazy(() => import('./pages/CompliancePage'));
+const PlaybookBuilderPage   = lazy(() => import('./pages/PlaybookBuilderPage'));
+const ThreatHuntingPage     = lazy(() => import('./pages/ThreatHuntingPage'));
+const EDRPage               = lazy(() => import('./pages/EDRPage'));
+const AssetsPage            = lazy(() => import('./pages/AssetsPage'));
+const CasesPage             = lazy(() => import('./pages/CasesPage'));
+const CopilotPage           = lazy(() => import('./pages/CopilotPage'));
+const DetectionLabPage      = lazy(() => import('./pages/DetectionLabPage'));
+
 import { authMe, authLogout } from './api/client';
+
+/* ─────────────────────────────────────────────────────────────────────
+   Editorial top bar — live pulse pill, section-title breadcrumb, byline
+   ───────────────────────────────────────────────────────────────────── */
+const ROUTE_TITLES = {
+  '/':                { section: 'Operations', title: 'Command Deck' },
+  '/applications':    { section: 'Operations', title: 'Applications' },
+  '/incidents':       { section: 'Operations', title: 'Incidents' },
+  '/cases':           { section: 'Operations', title: 'Cases' },
+  '/edr':             { section: 'Operations', title: 'Endpoint Detection' },
+  '/assets':          { section: 'Operations', title: 'Assets' },
+  '/attack-graph':    { section: 'Operations', title: 'Kill Chain' },
+  '/threat-intel':    { section: 'Operations', title: 'Threat Intel' },
+  '/hunting':         { section: 'Operations', title: 'Threat Hunt' },
+  '/copilot':         { section: 'Operations', title: 'Security Copilot' },
+  '/api-keys':        { section: 'Developer',  title: 'API Keys' },
+  '/integration':     { section: 'Developer',  title: 'Integration' },
+  '/notifications':   { section: 'Developer',  title: 'Notifications' },
+  '/playbook-builder':{ section: 'Developer',  title: 'Playbook Builder' },
+  '/response':        { section: 'Developer',  title: 'SOAR Response' },
+  '/playbooks':       { section: 'Developer',  title: 'Playbooks' },
+  '/detection-lab':   { section: 'Admin',      title: 'Detection Lab' },
+  '/ml-metrics':      { section: 'Admin',      title: 'ML Engine' },
+  '/ml-lab':          { section: 'Admin',      title: 'ML Lab' },
+  '/compliance':      { section: 'Admin',      title: 'Compliance' },
+  '/admin/users':     { section: 'Admin',      title: 'Users' },
+};
+
+function EditorialTopBar({ user, onLogout }) {
+  const location = useLocation();
+  const crumb = useMemo(() => {
+    const exact = ROUTE_TITLES[location.pathname];
+    if (exact) return exact;
+    // Prefix matches for /:id-style routes.
+    const match = Object.keys(ROUTE_TITLES)
+      .filter(k => k !== '/' && location.pathname.startsWith(k))
+      .sort((a, b) => b.length - a.length)[0];
+    return match ? ROUTE_TITLES[match] : { section: 'TrustFlow', title: 'Dashboard' };
+  }, [location.pathname]);
+
+  const name = (user?.display_name || user?.email || 'Operator').toUpperCase();
+
+  return (
+    <div className="ed-topbar">
+      <div className="ed-topbar-left">
+        <span className="ed-topbar-live"><span className="dot" />LIVE</span>
+        <div className="ed-topbar-crumb">
+          <span className="ed-topbar-crumb-section">§ {crumb.section}</span>
+          <span className="ed-topbar-crumb-sep">/</span>
+          <span className="ed-topbar-crumb-current">{crumb.title}</span>
+        </div>
+      </div>
+      <div className="ed-topbar-right">
+        <span className="ed-topbar-byline">
+          Filed by
+          <span className="name">{name}</span>
+          {user?.role === 'admin' && <span className="admin">ADMIN</span>}
+        </span>
+        <button className="ed-topbar-logout" onClick={onLogout}>Disconnect</button>
+      </div>
+    </div>
+  );
+}
 
 function AdminOnly({ user, children }) {
   if (user?.role !== 'admin') {
@@ -59,6 +139,22 @@ function UserRefresher({ onUser }) {
       .catch(() => { /* ignore */ });
   }, [location.pathname, onUser]);
   return null;
+}
+
+// Fallback shown while a lazy chunk is loading.
+function RouteFallback() {
+  return (
+    <div style={{
+      minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      flexDirection: 'column', gap: 16,
+      color: 'var(--text-primary)',
+    }}>
+      <div className="spinner" />
+      <div className="loading-text" style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+        Loading…
+      </div>
+    </div>
+  );
 }
 
 function App() {
@@ -125,60 +221,66 @@ function App() {
   return (
     <BrowserRouter>
       {!authenticated ? (
-        <Routes>
-          <Route path="/login" element={<LoginPage onLogin={handleLogin} />} />
-          <Route path="/register" element={<RegisterPage onRegister={handleLogin} />} />
-          <Route path="/" element={<LandingPage />} />
-          <Route path="*" element={<LandingPage />} />
-        </Routes>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            {/* Auth */}
+            <Route path="/login" element={<LoginPage onLogin={handleLogin} />} />
+            <Route path="/register" element={<RegisterPage onRegister={handleLogin} />} />
+
+            {/* Public marketing/legal/docs pages */}
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/security" element={<SecurityPage />} />
+            <Route path="/security/disclosure" element={<DisclosurePage />} />
+            <Route path="/docs" element={<DocsPage />} />
+            <Route path="/benchmarks" element={<BenchmarksPage />} />
+            <Route path="/status" element={<StatusPage />} />
+            <Route path="/roadmap" element={<RoadmapPage />} />
+
+            {/* Landing (fallback for unknown) */}
+            <Route path="/" element={<LandingPage />} />
+            <Route path="*" element={<LandingPage />} />
+          </Routes>
+        </Suspense>
       ) : (
         <div className="app-layout">
         <UserRefresher onUser={setUser} />
         <Sidebar role={user?.role} />
         <main className="main-content">
-          {/* Top Bar */}
-          <div className="top-bar">
-            <span className="top-bar-user">
-              OPERATOR: <span className="top-bar-user-name">{(user?.display_name || user?.email || '').toUpperCase()}</span>
-              {user?.role === 'admin' && (
-                <span className="top-bar-admin-badge">ADMIN</span>
-              )}
-            </span>
-            <button className="btn btn-ghost top-bar-logout" onClick={handleLogout}>
-              Disconnect
-            </button>
-          </div>
+          <EditorialTopBar user={user} onLogout={handleLogout} />
 
-          <Routes>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/applications" element={<ApplicationsPage />} />
-            <Route path="/applications/:id" element={<ApplicationDetailPage />} />
-            <Route path="/incidents" element={<IncidentsPage />} />
-            <Route path="/incidents/:id" element={<InvestigationPage />} />
-            <Route path="/attack-graph" element={<AttackGraphPage />} />
-            <Route path="/api-keys" element={<ApiKeysPage />} />
-            <Route path="/integration" element={<IntegrationGuidePage />} />
-            <Route path="/threat-intel" element={<ThreatIntelPage />} />
-            <Route path="/hunting" element={<ThreatHuntingPage />} />
-            <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/playbook-builder" element={<PlaybookBuilderPage />} />
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/applications" element={<ApplicationsPage />} />
+              <Route path="/applications/:id" element={<ApplicationDetailPage />} />
+              <Route path="/incidents" element={<IncidentsPage />} />
+              <Route path="/incidents/:id" element={<InvestigationPage />} />
+              <Route path="/attack-graph" element={<AttackGraphPage />} />
+              <Route path="/api-keys" element={<ApiKeysPage />} />
+              <Route path="/integration" element={<IntegrationGuidePage />} />
+              <Route path="/threat-intel" element={<ThreatIntelPage />} />
+              <Route path="/hunting" element={<ThreatHuntingPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/playbook-builder" element={<PlaybookBuilderPage />} />
 
-            <Route path="/response"     element={<ResponsePage user={user} />} />
-            <Route path="/playbooks"    element={<PlaybooksPage user={user} />} />
+              <Route path="/response"     element={<ResponsePage user={user} />} />
+              <Route path="/playbooks"    element={<PlaybooksPage user={user} />} />
 
-            <Route path="/ml-metrics"   element={<AdminOnly user={user}><MLMetricsPage /></AdminOnly>} />
-            <Route path="/ml-lab"       element={<AdminOnly user={user}><MLLabPage /></AdminOnly>} />
-            <Route path="/compliance"   element={<AdminOnly user={user}><CompliancePage /></AdminOnly>} />
-            <Route path="/admin/users"  element={<AdminOnly user={user}><AdminUsersPage /></AdminOnly>} />
+              <Route path="/ml-metrics"   element={<AdminOnly user={user}><MLMetricsPage /></AdminOnly>} />
+              <Route path="/ml-lab"       element={<AdminOnly user={user}><MLLabPage /></AdminOnly>} />
+              <Route path="/compliance"   element={<AdminOnly user={user}><CompliancePage /></AdminOnly>} />
+              <Route path="/admin/users"  element={<AdminOnly user={user}><AdminUsersPage /></AdminOnly>} />
 
-            <Route path="/edr"           element={<EDRPage />} />
-            <Route path="/assets"        element={<AssetsPage />} />
-            <Route path="/cases"         element={<CasesPage />} />
-            <Route path="/copilot"       element={<CopilotPage />} />
-            <Route path="/detection-lab" element={<AdminOnly user={user}><DetectionLabPage /></AdminOnly>} />
+              <Route path="/edr"           element={<EDRPage />} />
+              <Route path="/assets"        element={<AssetsPage />} />
+              <Route path="/cases"         element={<CasesPage />} />
+              <Route path="/copilot"       element={<CopilotPage />} />
+              <Route path="/detection-lab" element={<AdminOnly user={user}><DetectionLabPage /></AdminOnly>} />
 
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
       )}

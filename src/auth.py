@@ -12,24 +12,45 @@ from fastapi import Request, HTTPException
 
 from src.database import db, User, RefreshToken
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "trustflow-jwt-secret-change-me-in-production")
+class AuthenticationError(HTTPException):
+    def __init__(self, detail: str = "Authentication required"):
+        super().__init__(status_code=401, detail=detail)
+
+SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError("JWT_SECRET_KEY is not configured.")
+
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
-# Guard against default secret in production
-if "change-me" in SECRET_KEY or len(SECRET_KEY) < 32:
-    import warnings
-    warnings.warn(
-        "⚠️  JWT_SECRET_KEY is not set or uses the insecure default! "
-        "Set a strong secret in .env for production.",
-        stacklevel=2,
-    )
-    if os.getenv("ENVIRONMENT", "development").lower() == "production":
-        raise RuntimeError(
-            "FATAL: Refusing to start in production with default JWT secret. "
-            "Set JWT_SECRET_KEY to a random 64+ character string."
-        )
+import redis
+try:
+    _redis_auth = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+    _redis_auth.ping()
+    _use_redis_auth = True
+except Exception:
+    _redis_auth = None
+    _use_redis_auth = False
+
+_fallback_revoked_tokens = set()
+
+def blacklist_token(token: str, expires_in_seconds: int = 1800):
+    if _use_redis_auth:
+        try:
+            _redis_auth.setex(f"tf:blacklist:token:{token}", expires_in_seconds, "1")
+        except Exception:
+            _fallback_revoked_tokens.add(token)
+    else:
+        _fallback_revoked_tokens.add(token)
+
+def is_token_blacklisted(token: str) -> bool:
+    if _use_redis_auth:
+        try:
+            return bool(_redis_auth.exists(f"tf:blacklist:token:{token}"))
+        except Exception:
+            return token in _fallback_revoked_tokens
+    return token in _fallback_revoked_tokens
 
 
 def hash_password(password: str) -> str:
@@ -102,12 +123,8 @@ def get_current_user(request: Request) -> User:
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
     token = auth_header[7:]
     # Check if token was revoked via logout
-    try:
-        from api.main import _revoked_access_tokens
-        if token in _revoked_access_tokens:
-            raise HTTPException(status_code=401, detail="Token has been revoked")
-    except ImportError:
-        pass
+    if is_token_blacklisted(token):
+        raise HTTPException(status_code=401, detail="Token has been revoked")
     payload = decode_token(token)
     if payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="Invalid token type")

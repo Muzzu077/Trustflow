@@ -1,0 +1,310 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   TrustFlow — Editorial v5 Design Language
+   Aesthetic: FT / New Yorker meets Bloomberg Terminal meets brutalist
+   Fonts: Fraunces (display, variable, with wonk axis) + Instrument Sans (body)
+          + JetBrains Mono (wire copy). No system font fallbacks — commit.
+   Loaded once at the app root via App.jsx.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:ital,wght@0,400..500;1,400..500&display=swap');
+
+:root {
+  /* ─── Editorial palette ──────────────────────────────────
+     Warm parchment base + graphite ink + one hot accent.
+     Kept intentionally narrow. */
+  --ed-paper:       #EDE7DC;   /* newsprint parchment */
+  --ed-paper-2:     #F2ECE0;   /* highlight parchment */
+  --ed-paper-warm:  #E5DCCA;   /* deep parchment */
+  --ed-ink:         #14110F;   /* body ink */
+  --ed-ink-muted:   #3B3630;   /* muted ink */
+  --ed-ink-faint:   #7B7268;   /* faint ink */
+  --ed-rule:        #2A241E;   /* editorial rule line */
+  --ed-rule-hair:   rgba(20, 17, 15, 0.14);
+
+  /* Accents — used sparingly */
+  --ed-accent:      #C2410C;   /* burnt orange, single hot accent */
+  --ed-accent-hot:  #EA580C;
+  --ed-forest:      #364D3B;   /* forest ink for security stuff */
+  --ed-gold:        #C39A5C;   /* editorial gold for chapter numbers */
+
+  /* Type */
+  --ed-serif:       'Fraunces', 'Fraunces Fallback', Georgia, serif;
+  --ed-sans:        'Instrument Sans', 'Instrument Sans Fallback', system-ui, sans-serif;
+  --ed-mono:        'JetBrains Mono', ui-monospace, monospace;
+
+  /* Motion */
+  --ed-ease:        cubic-bezier(0.22, 1, 0.36, 1);
+  --ed-ease-back:   cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ─── Body reset when the editorial theme is active ──────── */
+body.ed-theme {
+  background: var(--ed-paper);
+  color: var(--ed-ink);
+  font-family: var(--ed-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  cursor: none; /* replaced by custom cursor */
+}
+
+@media (pointer: coarse) {
+  body.ed-theme { cursor: auto; } /* touch devices — restore native cursor */
+}
+
+body.ed-theme ::selection {
+  background: var(--ed-ink);
+  color: var(--ed-paper);
+}
+
+/* ─── Grain overlay — subtle newsprint texture ─────────── */
+body.ed-theme::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  opacity: 0.28;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.08 0 0 0 0 0.07 0 0 0 0 0.06 0 0 0 0.6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Slight vignette to keep the parchment feeling like paper, not screen */
+body.ed-theme::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9997;
+  background: radial-gradient(ellipse 120% 80% at 50% 50%, transparent 55%, rgba(20, 17, 15, 0.08) 100%);
+}
+
+/* ─── Custom Cursor ─────────────────────────────────────── */
+.ed-cursor {
+  position: fixed;
+  top: 0; left: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ed-ink);
+  pointer-events: none;
+  z-index: 10000;
+  mix-blend-mode: difference;
+  transition: width 0.22s var(--ed-ease-back), height 0.22s var(--ed-ease-back);
+  transform: translate(-50%, -50%);
+  will-change: transform;
+}
+.ed-cursor.hover { width: 48px; height: 48px; }
+.ed-cursor.click { width: 10px; height: 10px; }
+.ed-cursor-label {
+  position: fixed;
+  top: 0; left: 0;
+  font-family: var(--ed-mono);
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--ed-ink);
+  background: var(--ed-paper-2);
+  border: 1px solid var(--ed-rule-hair);
+  padding: 4px 8px;
+  border-radius: 100px;
+  pointer-events: none;
+  z-index: 10000;
+  opacity: 0;
+  transform: translate(20px, 20px);
+  transition: opacity 0.22s var(--ed-ease);
+  will-change: transform;
+}
+.ed-cursor-label.visible { opacity: 1; }
+
+/* ─── Scroll Progress Rail (right edge) ─────────────────── */
+.ed-scroll-progress {
+  position: fixed;
+  top: 0; right: 0;
+  width: 3px;
+  height: 100vh;
+  background: rgba(20, 17, 15, 0.06);
+  z-index: 999;
+  pointer-events: none;
+}
+.ed-scroll-progress-fill {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 0%;
+  background: linear-gradient(180deg, var(--ed-accent) 0%, var(--ed-ink) 100%);
+  transition: height 0.06s linear;
+}
+.ed-scroll-progress-percent {
+  position: fixed;
+  right: 18px;
+  bottom: 24px;
+  font-family: var(--ed-mono);
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: var(--ed-ink-muted);
+  z-index: 999;
+  pointer-events: none;
+}
+
+/* ─── Typography primitives ─────────────────────────────── */
+.ed-display {
+  font-family: var(--ed-serif);
+  font-weight: 380;
+  font-variation-settings: "opsz" 144, "SOFT" 30, "WONK" 0;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  color: var(--ed-ink);
+}
+.ed-display em {
+  font-style: italic;
+  font-variation-settings: "opsz" 144, "SOFT" 100, "WONK" 1;
+  color: var(--ed-accent);
+}
+.ed-hed {
+  font-family: var(--ed-serif);
+  font-weight: 400;
+  font-variation-settings: "opsz" 72, "SOFT" 20, "WONK" 0;
+  letter-spacing: -0.02em;
+  line-height: 1.06;
+  color: var(--ed-ink);
+}
+.ed-dek {
+  font-family: var(--ed-sans);
+  font-weight: 400;
+  font-size: clamp(1rem, 1.15vw, 1.15rem);
+  line-height: 1.55;
+  color: var(--ed-ink-muted);
+}
+.ed-body {
+  font-family: var(--ed-sans);
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--ed-ink-muted);
+}
+.ed-mono {
+  font-family: var(--ed-mono);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  color: var(--ed-ink-faint);
+}
+.ed-mono-lg {
+  font-family: var(--ed-mono);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  color: var(--ed-ink-muted);
+}
+.ed-chapter {
+  font-family: var(--ed-mono);
+  font-weight: 500;
+  font-size: 0.7rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ed-gold);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ed-chapter::before {
+  content: '';
+  display: inline-block;
+  width: 24px;
+  height: 1px;
+  background: var(--ed-gold);
+}
+.ed-quote {
+  font-family: var(--ed-serif);
+  font-weight: 400;
+  font-style: italic;
+  font-variation-settings: "opsz" 144, "SOFT" 100, "WONK" 1;
+  letter-spacing: -0.015em;
+}
+
+/* ─── Editorial Rules (horizontal lines) ─────────────────── */
+.ed-rule {
+  border: none;
+  border-top: 1px solid var(--ed-rule);
+  margin: 0;
+}
+.ed-rule-hair {
+  border: none;
+  border-top: 1px solid var(--ed-rule-hair);
+  margin: 0;
+}
+.ed-rule-double {
+  border: none;
+  border-top: 3px double var(--ed-rule);
+  margin: 0;
+}
+
+/* ─── Buttons ───────────────────────────────────────────── */
+.ed-btn {
+  font-family: var(--ed-sans);
+  font-weight: 500;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+  padding: 0.85rem 1.5rem;
+  border: none;
+  cursor: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  transition: all 0.3s var(--ed-ease);
+  text-decoration: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: 0; /* editorial — no rounded corners on primary CTAs */
+}
+.ed-btn-primary {
+  background: var(--ed-ink);
+  color: var(--ed-paper);
+}
+.ed-btn-primary:hover {
+  background: var(--ed-accent);
+  transform: translateY(-1px);
+}
+.ed-btn-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--ed-accent);
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.4s var(--ed-ease);
+  z-index: 0;
+}
+.ed-btn-primary:hover::before {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+.ed-btn-primary > * { position: relative; z-index: 1; }
+
+.ed-btn-outline {
+  background: transparent;
+  color: var(--ed-ink);
+  border: 1px solid var(--ed-ink);
+}
+.ed-btn-outline:hover {
+  background: var(--ed-ink);
+  color: var(--ed-paper);
+}
+
+.ed-btn-ghost {
+  background: transparent;
+  color: var(--ed-ink-muted);
+  padding: 0.75rem 1rem;
+}
+.ed-btn-ghost:hover {
+  color: var(--ed-ink);
+}
+
+/* ─── Magnetic cursor targets ───────────────────────────── */
+[data-cursor="hover"] { cursor: none; }
+@media (pointer: coarse) { [data-cursor="hover"] { cursor: pointer; } }
+
+/* ─── Reveal utilities ──────────────────────────────────── */
+.ed-fade-up { opacity: 0; transform: translateY(24px); }
+.ed-in-view { opacity: 1; transform: none; transition: all 0.9s var(--ed-ease); }

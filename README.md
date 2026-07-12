@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**Enterprise-grade multi-tenant SOC platform. ML ensemble threat detection (97.2 % accuracy, 15 attack types), SOAR automation, MITRE ATT&CK mapping, real-time attack graph, Kafka streaming, and SOC 2 / ISO 27001 compliance reports — all in one open-source platform.**
+**Enterprise-grade multi-tenant SOC platform. Hybrid rule & signature threat detection, statistical UEBA profiling, unsupervised anomaly detection (Isolation Forest), SOAR automation, MITRE ATT&CK mapping, real-time attack graph, Kafka streaming, and SOC 2 / ISO 27001 compliance reports — all in one open-source platform.**
 
 [![Python](https://img.shields.io/badge/Python-3.11+-blue?style=flat-square&logo=python)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-success?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
@@ -18,7 +18,7 @@
 
 ## What Is TrustFlow?
 
-TrustFlow is an AI-powered cybersecurity operations platform that ingests your server logs in real time, classifies threats with a LightGBM + XGBoost ensemble, and automatically responds — blocking IPs, disabling accounts, forwarding to your SIEM, and alerting your team on Telegram, WhatsApp, or Email within seconds.
+TrustFlow is an AI-powered cybersecurity operations platform that ingests your server logs in real time, classifies threats using a hybrid signature/rule-based engine, statistical UEBA profiling, and Isolation Forest anomaly detection, and automatically responds — blocking IPs, disabling accounts, forwarding to your SIEM, and alerting your team on Telegram, WhatsApp, or Email within seconds.
 
 It is designed as a proper multi-tenant SaaS: every tenant registers their **Applications**, generates **API keys** per application, and the entire data model — events, incidents, playbooks, alerts — is isolated by `tenant_id` + `application_id`.
 
@@ -71,8 +71,8 @@ It is designed as a proper multi-tenant SaaS: every tenant registers their **App
 
 | Capability | Technology | Details |
 |---|---|---|
-| **ML Ensemble** | LightGBM + XGBoost | Averaged probabilities → **97.2 % accuracy**, 15 attack classes |
-| **Sequence Anomaly** | Keras MultiHeadAttention Transformer | Session-level user-behaviour anomaly; heuristic fallback |
+| **Threat Engine** | Signatures & Rules | Regular expressions, stateful pattern tracking, custom rule evaluation |
+| **Anomaly Detection**| Isolation Forest | Unsupervised anomaly model isolating outliers on log metadata |
 | **Zero-Day Clustering** | DBSCAN (HDBSCAN) | Novelty detection on residual "normal" traffic with risk > 25 |
 | **UEBA** | Statistical z-score baselines | Per-user hourly / action / failure-rate profiling |
 | **Threat Intel** | AbuseIPDB · OTX · VirusTotal · OSINT | 4 independent sources; STIX/TAXII private feed layer |
@@ -120,15 +120,14 @@ It is designed as a proper multi-tenant SaaS: every tenant registers their **App
 
 ---
 
-## ML Model Performance
+## Detection & Anomaly Model Architecture
 
-| Model | Accuracy | F1 |
-|---|---|---|
-| LightGBM | 97.0 % | 97.0 % |
-| XGBoost | 96.7 % | 96.7 % |
-| **Ensemble (avg prob)** | **97.2 %** | **97.2 %** |
+TrustFlow uses a multi-layered hybrid engine for threat detection to ensure high coverage and low false positives without relying on rigid, high-maintenance supervised classification models:
 
-Evaluated on 2 000-sample held-out test set. Training data: synthetic events with CIC-IDS2017-compatible feature distributions (`data/labeled_logs.csv`). Compatible with [CIC-IDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) and [UNSW-NB15](https://research.unsw.edu.au/projects/unsw-nb15-dataset) — replace CSVs and rerun `python utils/train_ml_engine.py`.
+1. **Signature-Based Engine**: Lightweight regex-matching for SQLi, XSS, Path Traversal, and Command Injection on incoming logs. Mapped to **MITRE ATT&CK** tactics and techniques.
+2. **UEBA Statistical Engine**: Builds historical behavioral baselines for each user (hour of day, action frequencies, failure rates) and flags significant deviations via z-score thresholds.
+3. **Isolation Forest (Unsupervised Anomaly Model)**: Fits an Isolation Forest model to log telemetry metadata (hour of activity, user/role/action/resource encoded integers) to identify novel anomalies and zero-day threat behaviors.
+4. **AI Copilot (Context Analysis)**: High-fidelity security analysis and incident response recommendations powered by advanced LLMs (Llama/Gemini API).
 
 ---
 
@@ -147,8 +146,8 @@ TrustFlow/
 │   ├── ingestion_service.py       # Background log ingestion worker
 │   ├── bootstrap_admin.py         # First-admin CLI (interactive)
 │   │
-│   ├── ml_engine.py               # LightGBM attack classifier
-│   ├── ensemble_engine.py         # XGBoost training + LGBM/XGB ensemble
+│   ├── ml_engine.py               # ML classifier (RandomForest/Fallback)
+│   ├── ensemble_engine.py         # Ensembling & metrics utilities
 │   ├── zero_day_detector.py       # DBSCAN zero-day clustering
 │   ├── sequence_anomaly.py        # Transformer sequence anomaly (Keras)
 │   ├── anomaly_detection.py       # TF Autoencoder anomaly detection
@@ -217,7 +216,7 @@ TrustFlow/
 │
 ├── utils/
 │   ├── alert_dispatcher.py        # Multi-channel alert dispatch
-│   ├── train_ml_engine.py         # LightGBM training script
+│   ├── train_ml_engine.py         # ML model training script
 │   └── ...
 │
 ├── tests/                         # Pytest test suite
@@ -573,7 +572,7 @@ Set `TAXII_SERVER_URL` (and optionally `TAXII_USERNAME` / `TAXII_PASSWORD` / `TA
 |---|---|
 | Frontend | React 19, Vite, Recharts, D3.js |
 | Backend | FastAPI (Python 3.11), Uvicorn |
-| ML | LightGBM, XGBoost, TensorFlow / Keras, SHAP, HDBSCAN |
+| ML | Isolation Forest, TensorFlow / Keras, SHAP, HDBSCAN |
 | Database | PostgreSQL 16 (SQLAlchemy ORM) |
 | Cache / Rate-limit | Redis 7 |
 | Auth | JWT (PyJWT) + bcrypt |

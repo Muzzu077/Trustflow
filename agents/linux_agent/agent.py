@@ -4,6 +4,7 @@ import time
 import json
 import socket
 import hashlib
+import random
 import requests
 from datetime import datetime
 
@@ -31,9 +32,15 @@ class LinuxEDRAgent:
         self.hostname = socket.gethostname()
         self.queue_file = os.path.expanduser("~/.trustflow_edr_queue.json")
         self.headers = {
-            "Authorization": f"Bearer {self.api_key}",
+            "X-API-Key": self.api_key,
+            "X-Agent-Version": "1.0.0-rc1",
             "Content-Type": "application/json"
         }
+        self.circuit_state = "CLOSED"  # CLOSED, OPEN, HALF-OPEN
+        self.consecutive_failures = 0
+        self.last_failure_time = 0.0
+        self.backoff_time = 2.0
+        self.last_heartbeat_time = 0.0
         self._load_offline_queue()
 
     def _load_offline_queue(self):
@@ -52,6 +59,14 @@ class LinuxEDRAgent:
                 json.dump(self.offline_queue, f, indent=2)
         except Exception as e:
             print(f"[-] Failed to write offline queue: {e}")
+
+    def _handle_failure(self):
+        self.consecutive_failures += 1
+        self.last_failure_time = time.time()
+        self.backoff_time = min(60.0, self.backoff_time * 2.0)
+        if self.consecutive_failures >= 3:
+            self.circuit_state = "OPEN"
+            print("[-] Tripped circuit breaker: OPEN. Stalling API calls.")
 
     def collect_telemetry(self) -> list:
         """Scan processes and network sockets using standard psutil wrapper or /proc filesystem."""
@@ -126,31 +141,52 @@ class LinuxEDRAgent:
         if not events and not self.offline_queue:
             return
 
+        now = time.time()
+        if self.circuit_state == "OPEN":
+            if now - self.last_failure_time > 60:
+                self.circuit_state = "HALF-OPEN"
+                print("[!] Circuit breaker HALF-OPEN: attempting recovery check...")
+            else:
+                if events:
+                    print(f"[-] Circuit breaker OPEN. Caching {len(events)} events offline.")
+                    self.offline_queue.extend(events)
+                    self._save_offline_queue()
+                return
+
         # Combine offline queue and new events
         all_events = self.offline_queue + events
         self.offline_queue = []
 
-        # Send in batches of 50
         batch_size = 50
         failed_events = []
+        url = f"{self.server_url}/api/edr/telemetry"
 
         for i in range(0, len(all_events), batch_size):
             batch = all_events[i:i+batch_size]
-            url = f"{self.server_url}/api/edr/telemetry"
             try:
                 resp = requests.post(url, headers=self.headers, json={"events": batch}, timeout=10)
                 if resp.status_code == 200:
                     print(f"[+] Sent batch of {len(batch)} events to TrustFlow")
+                    self.consecutive_failures = 0
+                    self.backoff_time = 2.0
+                    if self.circuit_state == "HALF-OPEN":
+                        print("[+] Connection recovered. Closing circuit breaker.")
+                    self.circuit_state = "CLOSED"
                 else:
                     print(f"[-] TrustFlow rejected batch (status: {resp.status_code})")
                     failed_events.extend(batch)
+                    self._handle_failure()
             except Exception as e:
-                print(f"[-] Server connection failed, caching {len(batch)} events: {e}")
+                print(f"[-] Connection failed, caching batch: {e}")
                 failed_events.extend(batch)
+                self._handle_failure()
 
         if failed_events:
             self.offline_queue.extend(failed_events)
             self._save_offline_queue()
+            sleep_time = self.backoff_time + random.uniform(0.0, 2.0)
+            print(f"[!] Backing off for {sleep_time:.2f} seconds...")
+            time.sleep(sleep_time)
         else:
             # Clear queue file if empty
             if os.path.exists(self.queue_file):
@@ -159,12 +195,33 @@ class LinuxEDRAgent:
                 except Exception:
                     pass
 
+    def send_heartbeat(self):
+        now = time.time()
+        if now - self.last_heartbeat_time >= 30:
+            heartbeat_event = {
+                "hostname": self.hostname,
+                "username": "system",
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "process_name": "trustflow-agent",
+                "parent_process": "init",
+                "command_line": "trustflow-agent --version 1.0.0-rc1 --heartbeat",
+                "pid": os.getpid(),
+                "sha256": "",
+                "network_connections": [],
+                "event_type": "heartbeat",
+                "agent_version": "1.0.0-rc1"
+            }
+            print("[+] Sending agent heartbeat...")
+            self.send_events([heartbeat_event])
+            self.last_heartbeat_time = now
+
     def run(self):
         print(f"[+] Starting TrustFlow Linux EDR Agent on '{self.hostname}'")
         print(f"[+] Target Server: {self.server_url}")
         
         while True:
             try:
+                self.send_heartbeat()
                 events = self.collect_telemetry()
                 self.send_events(events)
             except KeyboardInterrupt:

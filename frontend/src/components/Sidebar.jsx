@@ -1,77 +1,89 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import {
   LayoutDashboard, AppWindow, AlertTriangle, Network, Globe, Search,
   Key, Code, Bell, Workflow, Zap, Play,
   BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X,
-  Cpu, Laptop, Briefcase, Bot, Beaker
+  Cpu, Laptop, Briefcase, Bot, Beaker,
 } from 'lucide-react';
 
+/* ─────────────────────────────────────────────────────────────────────
+   Editorial sidebar — numbered items grouped as "sections" like a
+   magazine's table of contents. Same NAV array as before so every
+   authenticated page continues to resolve.
+   ───────────────────────────────────────────────────────────────────── */
+
 const NAV = [
-  { path: '/',             label: 'Operations',    sub: 'Dashboard',        icon: LayoutDashboard, group: 'operations' },
-  { path: '/applications', label: 'Applications',  sub: 'Your Integrations', icon: AppWindow,       group: 'operations' },
-  { path: '/incidents',    label: 'Incidents',     sub: 'Active Threats',    icon: AlertTriangle,   group: 'operations' },
-  { path: '/cases',        label: 'Cases',         sub: 'Investigations',   icon: Briefcase,       group: 'operations' },
-  { path: '/edr',          label: 'EDR',           sub: 'Endpoint Agent',   icon: Cpu,             group: 'operations' },
-  { path: '/assets',       label: 'Assets',        sub: 'Inventory & Risk', icon: Laptop,          group: 'operations' },
-  { path: '/attack-graph', label: 'Kill Chain',    sub: 'Attack Graph',      icon: Network,         group: 'operations' },
-  { path: '/threat-intel', label: 'Threat Intel',  sub: 'IP Reputation',     icon: Globe,           group: 'operations' },
-  { path: '/hunting',      label: 'Threat Hunt',   sub: 'Historical Search', icon: Search,          group: 'operations' },
-  { path: '/copilot',      label: 'Security Copilot', sub: 'AI Assistant',    icon: Bot,             group: 'operations' },
+  { path: '/',             label: 'Command Deck',    sub: 'Operations dashboard', icon: LayoutDashboard, group: 'operations' },
+  { path: '/applications', label: 'Applications',    sub: 'Integrated services',  icon: AppWindow,       group: 'operations' },
+  { path: '/incidents',    label: 'Incidents',       sub: 'Active threats',       icon: AlertTriangle,   group: 'operations' },
+  { path: '/cases',        label: 'Cases',           sub: 'Investigations',       icon: Briefcase,       group: 'operations' },
+  { path: '/edr',          label: 'EDR',             sub: 'Endpoint telemetry',   icon: Cpu,             group: 'operations' },
+  { path: '/assets',       label: 'Assets',          sub: 'Inventory & risk',     icon: Laptop,          group: 'operations' },
+  { path: '/attack-graph', label: 'Kill Chain',      sub: 'Attack graph',         icon: Network,         group: 'operations' },
+  { path: '/threat-intel', label: 'Threat Intel',    sub: 'IP reputation',        icon: Globe,           group: 'operations' },
+  { path: '/hunting',      label: 'Threat Hunt',     sub: 'Historical search',    icon: Search,          group: 'operations' },
+  { path: '/copilot',      label: 'Security Copilot',sub: 'AI assistant',         icon: Bot,             group: 'operations' },
 
-  { path: '/api-keys',        label: 'API Keys',      sub: 'Key Management',  icon: Key,       group: 'developer' },
-  { path: '/integration',     label: 'Integration',   sub: 'SDK Setup Guide', icon: Code,      group: 'developer' },
-  { path: '/notifications',   label: 'Notifications', sub: 'Alert Channels',  icon: Bell,      group: 'developer' },
-  { path: '/playbook-builder', label: 'Builder',      sub: 'SOAR Builder',    icon: Workflow,  group: 'developer' },
-  { path: '/response',        label: 'SOAR',          sub: 'Auto Response',   icon: Zap,       group: 'developer' },
-  { path: '/playbooks',       label: 'Playbooks',     sub: 'SOAR Flows',      icon: Play,      group: 'developer' },
+  { path: '/api-keys',        label: 'API Keys',     sub: 'Key management',   icon: Key,       group: 'developer' },
+  { path: '/integration',     label: 'Integration',  sub: 'SDK setup guide',  icon: Code,      group: 'developer' },
+  { path: '/notifications',   label: 'Notifications',sub: 'Alert channels',   icon: Bell,      group: 'developer' },
+  { path: '/playbook-builder',label: 'Builder',      sub: 'SOAR builder',     icon: Workflow,  group: 'developer' },
+  { path: '/response',        label: 'SOAR',         sub: 'Auto response',    icon: Zap,       group: 'developer' },
+  { path: '/playbooks',       label: 'Playbooks',    sub: 'SOAR flows',       icon: Play,      group: 'developer' },
 
-  { path: '/detection-lab',label: 'Detection Lab',sub: 'Validation Lab',   icon: Beaker,        group: 'admin', adminOnly: true },
-  { path: '/ml-metrics',  label: 'ML Engine',   sub: 'Model Metrics',  icon: BarChart3,    group: 'admin', adminOnly: true },
-  { path: '/ml-lab',      label: 'ML Lab',      sub: 'Phase 2 Models', icon: FlaskConical, group: 'admin', adminOnly: true },
-  { path: '/compliance',  label: 'Compliance',  sub: 'SOC 2 / ISO',   icon: ShieldCheck,  group: 'admin', adminOnly: true },
-  { path: '/admin/users', label: 'Users',       sub: 'Tenant Admin',   icon: Users,        group: 'admin', adminOnly: true },
+  { path: '/detection-lab',label: 'Detection Lab', sub: 'Validation lab',  icon: Beaker,       group: 'admin', adminOnly: true },
+  { path: '/ml-metrics',   label: 'ML Engine',     sub: 'Model metrics',   icon: BarChart3,    group: 'admin', adminOnly: true },
+  { path: '/ml-lab',       label: 'ML Lab',        sub: 'Phase 2 models',  icon: FlaskConical, group: 'admin', adminOnly: true },
+  { path: '/compliance',   label: 'Compliance',    sub: 'SOC 2 · ISO',     icon: ShieldCheck,  group: 'admin', adminOnly: true },
+  { path: '/admin/users',  label: 'Users',         sub: 'Tenant admin',    icon: Users,        group: 'admin', adminOnly: true },
 ];
 
-function NavGroup({ items, location, navigate, label }) {
-  if (items.length === 0) return null;
+const GROUP_META = {
+  operations: { roman: 'I',   label: 'Operations' },
+  developer:  { roman: 'II',  label: 'Developer'  },
+  admin:      { roman: 'III', label: 'Admin'      },
+};
+
+function NavGroup({ groupKey, items, location, navigate }) {
+  if (!items.length) return null;
+  const meta = GROUP_META[groupKey];
   return (
-    <>
-      <div className="nav-section-label">{label}</div>
-      {items.map(item => {
+    <div className="ed-sb-group">
+      <div className="ed-sb-group-head">
+        <span className="ed-sb-group-roman">{meta.roman}</span>
+        <span className="ed-sb-group-label">{meta.label}</span>
+        <span className="ed-sb-group-rule" />
+      </div>
+      {items.map((item, idx) => {
         const isActive = location.pathname === item.path ||
           (item.path !== '/' && location.pathname.startsWith(item.path));
         const Icon = item.icon;
+        const num = String(idx + 1).padStart(2, '0');
         return (
-          <div
+          <button
             key={item.path}
-            className={`nav-item ${isActive ? 'active' : ''}`}
+            className={`ed-sb-item ${isActive ? 'active' : ''}`}
             onClick={() => navigate(item.path)}
-            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '10px 22px' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}>
-              <Icon size={16} style={{ opacity: isActive ? 1 : 0.6, flexShrink: 0 }} />
-              <span style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', fontWeight: isActive ? 600 : 500 }}>{item.label}</span>
-              {isActive && (
-                <span style={{
-                  marginLeft: 'auto', width: 6, height: 6, borderRadius: '50%',
-                  background: 'var(--accent)',
-                  boxShadow: '0 0 8px rgba(74, 93, 79, 0.5)'
-                }} />
-              )}
+            {isActive && (
+              <motion.span
+                layoutId="ed-sb-active-bar"
+                className="ed-sb-active-bar"
+                transition={{ type: 'spring', stiffness: 350, damping: 32 }}
+              />
+            )}
+            <span className="ed-sb-num">{num}</span>
+            <Icon size={15} className="ed-sb-icon" />
+            <div className="ed-sb-labels">
+              <span className="ed-sb-label">{item.label}</span>
+              <span className="ed-sb-sub">{item.sub}</span>
             </div>
-            <div style={{
-              paddingLeft: 26, fontSize: '0.62rem', fontWeight: 500,
-              color: isActive ? 'var(--accent)' : 'var(--text-faint)',
-              letterSpacing: '0.1em', textTransform: 'uppercase',
-              fontFamily: 'var(--font-mono)'
-            }}>
-              {item.sub}
-            </div>
-          </div>
+          </button>
         );
       })}
-    </>
+    </div>
   );
 }
 
@@ -86,75 +98,60 @@ export default function Sidebar({ role = 'user' }) {
     return () => clearInterval(t);
   }, []);
 
-  // Close the off-canvas sidebar after navigating on mobile
   useEffect(() => { setOpen(false); }, [location.pathname]);
 
-  const timeStr = time.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const timeStr = time.toLocaleTimeString('en-US', {
+    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
 
   const visible = NAV.filter(n => !n.adminOnly || role === 'admin');
-  const ops      = visible.filter(n => n.group === 'operations');
-  const dev      = visible.filter(n => n.group === 'developer');
-  const admin    = visible.filter(n => n.group === 'admin');
+  const ops = visible.filter(n => n.group === 'operations');
+  const dev = visible.filter(n => n.group === 'developer');
+  const admin = visible.filter(n => n.group === 'admin');
 
   return (
     <>
-    <button
-      className="sidebar-toggle"
-      aria-label={open ? 'Close navigation' : 'Open navigation'}
-      onClick={() => setOpen(o => !o)}
-    >
-      {open ? <X size={18} /> : <Menu size={18} />}
-    </button>
-    <div className={`sidebar-overlay ${open ? 'visible' : ''}`} onClick={() => setOpen(false)} />
-    <aside className={`sidebar ${open ? 'open' : ''}`}>
-      {/* Logo */}
-      <div className="sidebar-logo">
-        <div className="logo-icon">
-          <Shield size={18} color="#fff" />
-        </div>
-        <div>
-          <div className="logo-text">TrustFlow</div>
-          <div className="logo-sub">SOC Platform v4.0</div>
-        </div>
-      </div>
+      <button
+        className="sidebar-toggle"
+        aria-label={open ? 'Close navigation' : 'Open navigation'}
+        onClick={() => setOpen(o => !o)}
+      >
+        {open ? <X size={18} /> : <Menu size={18} />}
+      </button>
+      <div className={`sidebar-overlay ${open ? 'visible' : ''}`} onClick={() => setOpen(false)} />
 
-      {/* Live Clock */}
-      <div style={{
-        padding: '12px 22px',
-        borderBottom: '1px solid var(--border-dim)',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between'
-      }}>
-        <div className="live-badge" style={{ padding: 0, border: 'none' }}>
-          <div className="live-dot" />
-          ONLINE
+      <aside className={`sidebar ed-sb ${open ? 'open' : ''}`}>
+        {/* Masthead */}
+        <div className="ed-sb-masthead">
+          <div className="ed-sb-mark"><Shield size={16} /></div>
+          <div>
+            <div className="ed-sb-brand">TrustFlow</div>
+            <div className="ed-sb-brand-sub">SOC · Vol. I · Issue 07</div>
+          </div>
         </div>
-        <div style={{
-          fontFamily: 'var(--font-mono)', fontSize: '0.72rem', fontWeight: 500,
-          color: 'var(--text-secondary)', letterSpacing: '0.05em'
-        }}>
-          {timeStr}
-        </div>
-      </div>
 
-      {/* Navigation */}
-      <nav className="sidebar-nav">
-        <NavGroup items={ops}   location={location} navigate={navigate} label="Operations" />
-        <NavGroup items={dev}   location={location} navigate={navigate} label="Developer" />
-        <NavGroup items={admin} location={location} navigate={navigate} label="Admin" />
-      </nav>
-
-      {/* Footer */}
-      <div style={{ padding: '16px 22px', borderTop: '1px solid var(--border-dim)' }}>
-        <div style={{
-          fontFamily: 'var(--font-mono)', fontSize: '0.6rem', fontWeight: 500,
-          color: 'var(--text-faint)', letterSpacing: '0.08em', lineHeight: 1.8
-        }}>
-          AUTONOMOUS AI DEFENSE<br />
-          <span style={{ color: 'var(--text-muted)' }}>// Threat Detection Active</span><br />
-          <span style={{ color: 'var(--accent)' }}>// v4.0.0-enterprise</span>
+        {/* Live pulse strip */}
+        <div className="ed-sb-live">
+          <div className="ed-sb-live-dot" />
+          <span>LIVE</span>
+          <span className="ed-sb-live-spacer" />
+          <span className="ed-sb-live-time">{timeStr}</span>
         </div>
-      </div>
-    </aside>
+
+        {/* Nav */}
+        <nav className="ed-sb-nav">
+          <NavGroup groupKey="operations" items={ops}   location={location} navigate={navigate} />
+          <NavGroup groupKey="developer"  items={dev}   location={location} navigate={navigate} />
+          <NavGroup groupKey="admin"      items={admin} location={location} navigate={navigate} />
+        </nav>
+
+        {/* Colophon */}
+        <div className="ed-sb-colophon">
+          <div className="ed-sb-colophon-line">AUTONOMOUS DEFENSE</div>
+          <div className="ed-sb-colophon-tag">// detection · active</div>
+          <div className="ed-sb-colophon-ver">v4.0.0 · MIT</div>
+        </div>
+      </aside>
     </>
   );
 }

@@ -219,12 +219,13 @@ class IOC(Base):
 
     id = Column(Integer, primary_key=True)
     type = Column(String, nullable=False, index=True)  # ip, domain, hash, email, url
-    value = Column(String, unique=True, nullable=False, index=True)
+    value = Column(String, nullable=False, index=True)
     source = Column(String, default="Manual")
     risk_score = Column(Integer, default=50)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_seen = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
 class Asset(Base):
     __tablename__ = 'assets'
@@ -255,6 +256,7 @@ class Vulnerability(Base):
     remediation = Column(Text, nullable=True)
     published_date = Column(DateTime, default=datetime.utcnow)
     created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
 class Case(Base):
     __tablename__ = 'cases'
@@ -282,6 +284,7 @@ class CaseComment(Base):
     user = Column(String, nullable=False)
     comment = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
 class AuditLog(Base):
     __tablename__ = 'audit_logs'
@@ -293,6 +296,15 @@ class AuditLog(Base):
     ip_address = Column(String, nullable=True)
     detail = Column(Text, nullable=True)
     tenant_id = Column(Integer, nullable=True, index=True)
+
+class UebaProfile(Base):
+    __tablename__ = 'ueba_profiles'
+
+    id = Column(Integer, primary_key=True)
+    user = Column(String, unique=True, index=True, nullable=False)
+    baseline_data = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
 
 class Database:
     def __init__(self):
@@ -1026,18 +1038,18 @@ class Database:
             session.close()
 
     # ─── Indicators of Compromise (IOCs) ──────────────────────────────────────
-    def insert_ioc(self, type: str, value: str, source: str = "Manual", risk_score: int = 50, description: str = ""):
+    def insert_ioc(self, type: str, value: str, source: str = "Manual", risk_score: int = 50, description: str = "", tenant_id: int = None):
         session = self.Session()
         try:
-            # Check if it already exists
-            existing = session.query(IOC).filter(IOC.value == value).first()
+            # Check if it already exists for this tenant
+            existing = session.query(IOC).filter(IOC.value == value, IOC.tenant_id == tenant_id).first()
             if existing:
                 existing.risk_score = risk_score
                 existing.description = description
                 existing.last_seen = datetime.utcnow()
                 ioc = existing
             else:
-                ioc = IOC(type=type, value=value, source=source, risk_score=risk_score, description=description)
+                ioc = IOC(type=type, value=value, source=source, risk_score=risk_score, description=description, tenant_id=tenant_id)
                 session.add(ioc)
             session.commit()
             session.refresh(ioc)
@@ -1049,8 +1061,8 @@ class Database:
         finally:
             session.close()
 
-    def match_iocs(self, ip: str = None, domain: str = None, hash_val: str = None, url: str = None) -> list:
-        """Find matching IOCs for given criteria."""
+    def match_iocs(self, ip: str = None, domain: str = None, hash_val: str = None, url: str = None, tenant_id: int = None) -> list:
+        """Find matching IOCs for given criteria within tenant scope."""
         session = self.Session()
         matched = []
         try:
@@ -1069,6 +1081,8 @@ class Database:
 
             from sqlalchemy import or_
             query = session.query(IOC).filter(or_(*filters))
+            if tenant_id is not None:
+                query = query.filter((IOC.tenant_id == tenant_id) | IOC.tenant_id.is_(None))
             results = query.all()
             for r in results:
                 session.expunge(r)
@@ -1077,10 +1091,13 @@ class Database:
         finally:
             session.close()
 
-    def fetch_all_iocs(self, limit: int = 500) -> list:
+    def fetch_all_iocs(self, tenant_id: int = None, limit: int = 500) -> list:
         session = self.Session()
         try:
-            results = session.query(IOC).order_by(IOC.created_at.desc()).limit(limit).all()
+            query = session.query(IOC)
+            if tenant_id is not None:
+                query = query.filter((IOC.tenant_id == tenant_id) | IOC.tenant_id.is_(None))
+            results = query.order_by(IOC.created_at.desc()).limit(limit).all()
             for r in results:
                 session.expunge(r)
             return results
@@ -1093,7 +1110,7 @@ class Database:
                      asset_type: str = "server", tags: str = "", tenant_id: int = None) -> Asset:
         session = self.Session()
         try:
-            existing = session.query(Asset).filter(Asset.hostname == hostname).first()
+            existing = session.query(Asset).filter(Asset.hostname == hostname, Asset.tenant_id == tenant_id).first()
             if existing:
                 existing.ip_address = ip_address
                 existing.owner = owner
@@ -1216,9 +1233,13 @@ class Database:
     # ─── Vulnerability Management ────────────────────────────────────────────
     def insert_vulnerability(self, asset_id: int, cve: str, cvss_score: float = 0.0,
                              severity: str = "Medium", description: str = "",
-                             remediation: str = "") -> Vulnerability:
+                             remediation: str = "", tenant_id: int = None) -> Vulnerability:
         session = self.Session()
         try:
+            if tenant_id is not None:
+                asset = session.query(Asset).filter(Asset.id == asset_id, Asset.tenant_id == tenant_id).first()
+                if not asset:
+                    raise ValueError("Asset not found or unauthorized")
             existing = session.query(Vulnerability).filter(
                 Vulnerability.asset_id == asset_id, Vulnerability.cve == cve
             ).first()
@@ -1231,7 +1252,8 @@ class Database:
             else:
                 vuln = Vulnerability(
                     asset_id=asset_id, cve=cve, cvss_score=cvss_score,
-                    severity=severity, description=description, remediation=remediation
+                    severity=severity, description=description, remediation=remediation,
+                    tenant_id=tenant_id
                 )
                 session.add(vuln)
             session.commit()
@@ -1346,10 +1368,14 @@ class Database:
         finally:
             session.close()
 
-    def add_case_comment(self, case_id: int, user: str, comment: str) -> CaseComment:
+    def add_case_comment(self, case_id: int, user: str, comment: str, tenant_id: int = None) -> CaseComment:
         session = self.Session()
         try:
-            c = CaseComment(case_id=case_id, user=user, comment=comment)
+            if tenant_id is not None:
+                case = session.query(Case).filter(Case.id == case_id, Case.tenant_id == tenant_id).first()
+                if not case:
+                    raise ValueError("Case not found or unauthorized")
+            c = CaseComment(case_id=case_id, user=user, comment=comment, tenant_id=tenant_id)
             session.add(c)
             session.commit()
             session.refresh(c)
@@ -1391,6 +1417,59 @@ class Database:
             for r in results:
                 session.expunge(r)
             return results
+        finally:
+            session.close()
+
+    # ─── UEBA Profiles ───────────────────────────────────────────────────────
+    def save_ueba_profile(self, user: str, data: dict, tenant_id: int = None) -> UebaProfile:
+        import json
+        session = self.Session()
+        try:
+            existing = session.query(UebaProfile).filter(UebaProfile.user == user).first()
+            if existing:
+                existing.baseline_data = json.dumps(data, default=str)
+                if tenant_id is not None:
+                    existing.tenant_id = tenant_id
+                prof = existing
+            else:
+                prof = UebaProfile(user=user, baseline_data=json.dumps(data, default=str), tenant_id=tenant_id)
+                session.add(prof)
+            session.commit()
+            session.refresh(prof)
+            session.expunge(prof)
+            return prof
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_ueba_profile(self, user: str) -> Optional[dict]:
+        import json
+        session = self.Session()
+        try:
+            prof = session.query(UebaProfile).filter(UebaProfile.user == user).first()
+            if prof:
+                try:
+                    return json.loads(prof.baseline_data)
+                except Exception:
+                    return None
+            return None
+        finally:
+            session.close()
+
+    def fetch_all_ueba_profiles(self) -> list:
+        import json
+        session = self.Session()
+        try:
+            results = session.query(UebaProfile).all()
+            profiles = []
+            for r in results:
+                try:
+                    profiles.append((r.user, json.loads(r.baseline_data)))
+                except Exception:
+                    pass
+            return profiles
         finally:
             session.close()
 

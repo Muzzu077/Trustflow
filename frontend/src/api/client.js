@@ -31,7 +31,7 @@ const resolveApiOrigin = () => {
 };
 
 const API_ORIGIN = resolveApiOrigin();
-const BASE = `${API_ORIGIN}/api`;
+const BASE = `${API_ORIGIN}/api/v1`;
 
 export const apiBase = API_ORIGIN;
 export const api = axios.create({ baseURL: BASE });
@@ -249,8 +249,12 @@ export const request = (url, options = {}) => {
       data = options.body;
     }
   }
+  let cleanUrl = url;
+  if (url.startsWith('/api/')) {
+    cleanUrl = url.slice('/api'.length);
+  }
   return api({
-    url,
+    url: cleanUrl,
     method,
     data,
     params: options.params

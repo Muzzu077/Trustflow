@@ -1,356 +1,445 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
-  Shield, Activity, Zap, Cpu, Lock, ArrowRight, Github, Twitter,
-  BarChart3, FileSearch, Radar, Workflow, Fingerprint, Terminal,
-  ChevronRight, ExternalLink
+  motion, useScroll, useTransform, useMotionValue, useSpring, useInView,
+} from 'framer-motion';
+import {
+  Shield, ArrowRight, ArrowUpRight, Github, Twitter, Check, Sparkles,
+  Cpu, Zap, Radar, Fingerprint, BarChart3, FileSearch, Workflow, Lock,
+  ExternalLink, Terminal,
 } from 'lucide-react';
-import LineWaves from '../components/ReactBits/LineWaves';
-import DecryptedText from '../components/ReactBits/DecryptedText';
-import SpotlightCard from '../components/ReactBits/SpotlightCard';
-import ShinyText from '../components/ReactBits/ShinyText';
+
+import '../design/editorial.css';
 import './LandingPage.css';
 
-/* ═══ Fade-In Wrapper ═══════════════════════════════════════════════ */
-const FadeIn = ({ children, delay = 0, className = '' }) => (
+import CustomCursor    from '../design/CustomCursor';
+import ScrollProgress  from '../design/ScrollProgress';
+import WireTicker      from '../design/WireTicker';
+import KineticStatement from '../design/KineticStatement';
+import MagneticButton  from '../design/MagneticButton';
+
+const GITHUB_URL = 'https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring';
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Reveal — scroll-triggered fade-in with staggered children support
+   ═══════════════════════════════════════════════════════════════════════ */
+const Reveal = ({ children, delay = 0, y = 32, className = '' }) => (
   <motion.div
-    initial={{ opacity: 0, y: 28 }}
+    initial={{ opacity: 0, y }}
     whileInView={{ opacity: 1, y: 0 }}
-    viewport={{ once: true, margin: '-60px' }}
-    transition={{ duration: 0.7, delay, ease: [0.16, 1, 0.3, 1] }}
+    viewport={{ once: true, margin: '-80px' }}
+    transition={{ duration: 0.9, delay, ease: [0.22, 1, 0.36, 1] }}
     className={className}
   >
     {children}
   </motion.div>
 );
 
-/* ═══ Counter Animation ═════════════════════════════════════════════ */
-function AnimatedCounter({ value, suffix = '' }) {
-  const [count, setCount] = useState(0);
-  const [started, setStarted] = useState(false);
+/* ═══════════════════════════════════════════════════════════════════════
+   Split-flap counter — for stats. Uses framer-motion to animate a number.
+   ═══════════════════════════════════════════════════════════════════════ */
+function AnimatedNumber({ value, decimals = 0 }) {
+  const ref = useRef(null);
+  const inView = useInView(ref, { once: true, margin: '-30% 0px -30% 0px' });
+  const [display, setDisplay] = useState(0);
 
   useEffect(() => {
-    if (!started) return;
-    const num = parseFloat(value);
-    if (isNaN(num)) { setCount(value); return; }
-    let current = 0;
-    const step = num / 40;
-    const timer = setInterval(() => {
-      current += step;
-      if (current >= num) { setCount(num); clearInterval(timer); }
-      else setCount(Math.round(current * 10) / 10);
-    }, 30);
-    return () => clearInterval(timer);
-  }, [started, value]);
+    if (!inView) return;
+    const target = Number(value);
+    if (Number.isNaN(target)) { setDisplay(value); return; }
+    let raf;
+    const t0 = performance.now();
+    const dur = 1400;
+    const step = (t) => {
+      const p = Math.min(1, (t - t0) / dur);
+      // easeOutExpo
+      const eased = p === 1 ? 1 : 1 - Math.pow(2, -10 * p);
+      setDisplay(target * eased);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [inView, value]);
 
-  return (
-    <motion.span
-      onViewportEnter={() => setStarted(true)}
-      viewport={{ once: true }}
-    >
-      {typeof count === 'number' ? count.toLocaleString() : count}{suffix}
-    </motion.span>
-  );
+  const formatted = typeof display === 'number'
+    ? display.toLocaleString(undefined, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })
+    : display;
+
+  return <span ref={ref}>{formatted}</span>;
 }
 
-/* ═══ Navigation ════════════════════════════════════════════════════ */
-function Nav() {
+/* ═══════════════════════════════════════════════════════════════════════
+   Masthead / Navigation
+   ═══════════════════════════════════════════════════════════════════════ */
+function Masthead() {
   const navigate = useNavigate();
   const [scrolled, setScrolled] = useState(false);
-
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 30);
-    window.addEventListener('scroll', onScroll);
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   return (
-    <nav className={`lp-nav ${scrolled ? 'scrolled' : ''}`}>
-      <div 
-        className="lp-nav-logo" 
-        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }
-        }}
-      >
-        <div className="lp-nav-logo-icon"><Shield size={18} aria-hidden="true" /></div>
-        <span>TrustFlow</span>
+    <header className={`ed-masthead ${scrolled ? 'compact' : ''}`}>
+      <div className="ed-masthead-line ed-mono">
+        <span>VOL. I</span>
+        <span>ISSUE 07 · 2026</span>
+        <span>MULTI-TENANT · MIT LICENSED</span>
+        <span className="live-dot"><span />LIVE</span>
       </div>
 
-      <ul className="lp-nav-links">
-        {['Features', 'Process', 'Contact'].map(item => (
-          <li key={item}>
-            <a href={`#${item.toLowerCase()}`}>{item}</a>
-          </li>
-        ))}
-      </ul>
+      <nav className="ed-nav">
+        <div
+          className="ed-nav-brand"
+          data-cursor="hover"
+          data-cursor-label="HOME"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="ed-nav-brand-mark"><Shield size={16} /></div>
+          <div className="ed-nav-brand-name ed-hed">TrustFlow</div>
+        </div>
 
-      <div className="lp-nav-actions">
-        <button className="lp-btn lp-btn-ghost" onClick={() => navigate('/login')}>Log In</button>
-        <button className="lp-btn lp-btn-primary" onClick={() => navigate('/register')}>
-          Get Started <ArrowRight size={15} />
-        </button>
-      </div>
-    </nav>
+        <ul className="ed-nav-links">
+          {[
+            { n: '01', label: 'Features',   href: '#features' },
+            { n: '02', label: 'Process',    href: '#process'  },
+            { n: '03', label: 'Signature',  href: '#signature'},
+            { n: '04', label: 'Pricing',    href: '#pricing'  },
+            { n: '05', label: 'Contact',    href: '#contact'  },
+          ].map((l) => (
+            <li key={l.label}>
+              <a href={l.href} data-cursor="hover">
+                <span className="ed-mono">{l.n}</span>
+                <span>{l.label}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+
+        <div className="ed-nav-actions">
+          <button className="ed-btn ed-btn-ghost" onClick={() => navigate('/login')} data-cursor="hover">
+            Log In
+          </button>
+          <MagneticButton
+            className="ed-btn ed-btn-primary"
+            data-cursor-label="ENLIST"
+            onClick={() => navigate('/register')}
+          >
+            Get Started <ArrowRight size={14} />
+          </MagneticButton>
+        </div>
+      </nav>
+    </header>
   );
 }
 
-/* ═══ Hero Section ══════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════════════════
+   Hero — editorial front page
+   ═══════════════════════════════════════════════════════════════════════ */
 function Hero() {
   const navigate = useNavigate();
+  const heroRef = useRef(null);
+
+  const { scrollYProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const y     = useTransform(scrollYProgress, [0, 1], [0, 120]);
+  const scale = useTransform(scrollYProgress, [0, 1], [1, 0.94]);
+  const opac  = useTransform(scrollYProgress, [0, 0.9], [1, 0]);
 
   return (
-    <section className="lp-hero">
-      <div className="lp-hero-waves">
-        <LineWaves
-          speed={0.2}
-          innerLineCount={28}
-          outerLineCount={32}
-          warpIntensity={0.8}
-          rotation={-30}
-          edgeFadeWidth={0.0}
-          colorCycleSpeed={0.6}
-          brightness={0.15}
-          color1="#4A5D4F"
-          color2="#78716C"
-          color3="#A8A29E"
-          enableMouseInteraction={true}
-          mouseInfluence={1.5}
+    <section ref={heroRef} className="ed-hero">
+      <div className="ed-hero-metabar">
+        <div className="ed-mono">§ FRONT · SECURITY OPERATIONS</div>
+        <div className="ed-mono">EDITION · 2026·07·02</div>
+      </div>
+
+      <hr className="ed-rule-double" />
+
+      <motion.div className="ed-hero-body" style={{ y, scale, opacity: opac }}>
+        <div className="ed-hero-left">
+          <div className="ed-hero-side ed-mono">
+            <div>ORIGIN</div>
+            <div className="ed-hero-side-val">Open Source · MIT</div>
+            <div className="ed-hero-side-sep" />
+            <div>STACK</div>
+            <div className="ed-hero-side-val">FastAPI · React 19 · Postgres 16 · Redis 7</div>
+            <div className="ed-hero-side-sep" />
+            <div>SHIPS AS</div>
+            <div className="ed-hero-side-val">Docker Compose · Dokploy · Kubernetes (Q4)</div>
+          </div>
+        </div>
+
+        <div className="ed-hero-center">
+          <Reveal>
+            <h1 className="ed-display ed-hero-head">
+              Secure your <br />
+              infrastructure <br />
+              <em>at the speed <br /> of thought.</em>
+            </h1>
+          </Reveal>
+
+          <Reveal delay={0.15}>
+            <p className="ed-hero-dek ed-dek">
+              An open-source, multi-tenant SOC platform. Hybrid signature +
+              statistical UEBA + Isolation Forest anomaly detection, MITRE ATT&amp;CK
+              mapping, SOAR playbooks, and SOC 2 / ISO 27001 evidence — one
+              deployable Docker stack, zero licensing tax.
+            </p>
+          </Reveal>
+
+          <Reveal delay={0.28}>
+            <div className="ed-hero-actions">
+              <MagneticButton
+                className="ed-btn ed-btn-primary ed-btn-lg"
+                data-cursor-label="DEPLOY"
+                onClick={() => navigate('/register')}
+              >
+                Start Deploying <ArrowRight size={16} />
+              </MagneticButton>
+              <button
+                className="ed-btn ed-btn-outline ed-btn-lg"
+                data-cursor="hover"
+                data-cursor-label="READ ON"
+                onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                <Terminal size={14} /> Explore the Stack
+              </button>
+            </div>
+          </Reveal>
+        </div>
+
+        <div className="ed-hero-right">
+          <div className="ed-hero-byline ed-mono">
+            <div>FILED FROM</div>
+            <div className="ed-hero-side-val">Localhost · Everywhere</div>
+            <div className="ed-hero-side-sep" />
+            <div>MEASURED</div>
+            <div className="ed-hero-side-val">
+              <AnimatedNumber value={68} />ms end-to-end<br />
+              <AnimatedNumber value={20} /> hot-reload rules<br />
+              <AnimatedNumber value={15} /> attack classes
+            </div>
+            <div className="ed-hero-side-sep" />
+            <div>NOT CLAIMED</div>
+            <div className="ed-hero-side-val" style={{ fontStyle: 'italic', color: 'var(--ed-ink-faint)' }}>
+              No 99.99% SLA. No Fortune 500 logos. See <a href="/benchmarks">/benchmarks</a>.
+            </div>
+          </div>
+        </div>
+      </motion.div>
+
+      <div className="ed-hero-scrollhint ed-mono">
+        <div>SCROLL FOR THE WIRE</div>
+        <motion.div
+          className="ed-hero-scrollhint-bar"
+          animate={{ scaleY: [0.3, 1, 0.3] }}
+          transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
         />
       </div>
-      <div className="lp-hero-gradient" />
+    </section>
+  );
+}
 
-      <div className="lp-hero-content">
-        <FadeIn>
-          <div className="lp-hero-badge">
-            <div className="lp-hero-badge-dot" />
-            <ShinyText text="TrustFlow v2.0 — Now with Autonomous SOAR" speed={4} />
-          </div>
-        </FadeIn>
-
-        <FadeIn delay={0.1}>
-          <h1>
-            <DecryptedText text="Secure Your Infra" animateOn="view" speed={40} maxIterations={8} />
-            <br />
-            At the Speed of <em>Thought.</em>
-          </h1>
-        </FadeIn>
-
-        <FadeIn delay={0.2}>
-          <p className="lp-hero-sub">
-            An autonomous SOC platform that ingests logs, detects zero-day threats
-            with an ML ensemble engine, and executes SOAR playbooks in under 200ms.
-          </p>
-        </FadeIn>
-
-        <FadeIn delay={0.3}>
-          <div className="lp-hero-actions">
-            <button className="lp-btn lp-btn-primary lp-btn-lg" onClick={() => navigate('/register')}>
-              Start Deploying <ArrowRight size={16} />
-            </button>
-            <button
-              className="lp-btn lp-btn-outline"
-              onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}
-            >
-              <Terminal size={15} /> Explore Platform
-            </button>
-          </div>
-        </FadeIn>
-
-        <FadeIn delay={0.5}>
-          <div className="lp-hero-trust">
-            <span className="lp-hero-trust-label">Trusted by</span>
-            <div className="lp-hero-trust-logos">
-              {['Enterprise SOCs', 'MSSPs', 'Fortune 500', 'Gov Agencies'].map((name, i) => (
-                <span key={i} className="lp-hero-trust-item">{name}</span>
-              ))}
+/* ═══════════════════════════════════════════════════════════════════════
+   By The Numbers — editorial stats bar
+   ═══════════════════════════════════════════════════════════════════════ */
+function ByTheNumbers() {
+  const stats = [
+    { n: 200, prefix: '<', suffix: 'ms', label: 'Playbook Latency',    foot: 'p95 end-to-end on 4 vCPU · 8 GB' },
+    { n: 20,                            label: 'Detection Rules',     foot: 'YAML · hot-reloaded on file change', suffix: '' },
+    { n: 15,                            label: 'Attack Classes',      foot: 'SQLi · XSS · Ransomware · Reverse-shell …', suffix: '' },
+    { n: 4,                             label: 'SIEM Connectors',     foot: 'Splunk HEC · Elastic · Datadog · Webhook', suffix: '' },
+  ];
+  return (
+    <section className="ed-numbers">
+      <Reveal>
+        <div className="ed-numbers-eyebrow ed-chapter">§ 01 · BY THE NUMBERS</div>
+      </Reveal>
+      <div className="ed-numbers-grid">
+        {stats.map((s, i) => (
+          <Reveal key={i} delay={i * 0.08}>
+            <div className="ed-number">
+              <div className="ed-number-value ed-display">
+                {s.prefix || ''}<AnimatedNumber value={s.n} />{s.suffix || ''}
+              </div>
+              <div className="ed-number-label ed-mono-lg">{s.label}</div>
+              <div className="ed-number-foot ed-body">{s.foot}</div>
             </div>
-          </div>
-        </FadeIn>
+          </Reveal>
+        ))}
       </div>
     </section>
   );
 }
 
-/* ═══ Stats Bar ═════════════════════════════════════════════════════ */
-function Stats() {
-  const stats = [
-    { value: '150', prefix: '<', suffix: 'ms', label: 'Detection Latency' },
-    { value: '97.2', suffix: '%', label: 'ML Accuracy' },
-    { value: '1.2', suffix: 'B+', label: 'Threats Analyzed' },
-    { value: '99.99', suffix: '%', label: 'Uptime SLA' },
-  ];
+/* ═══════════════════════════════════════════════════════════════════════
+   The Stack — asymmetric feature grid
+   ═══════════════════════════════════════════════════════════════════════ */
+function TheStack() {
+  const cover = {
+    icon: Cpu,
+    tag: 'COVER',
+    title: 'A hybrid engine, not a single black box',
+    body: `Three detection layers running in concert on every event: a YAML
+signature engine that hot-reloads without a restart, a statistical UEBA
+profile keyed to each user, and an Isolation Forest anomaly model catching
+what neither can. The result is high coverage without the false-positive
+tax of a pure ML classifier.`,
+    stats: [
+      { k: 'Rules', v: '20 YAML' },
+      { k: 'Model', v: 'Isolation Forest' },
+      { k: 'UEBA',  v: 'z-score baselines' },
+    ],
+  };
 
-  return (
-    <section className="lp-stats">
-      <FadeIn>
-        <div className="lp-stats-inner">
-          {stats.map((s, i) => (
-            <div className="lp-stat" key={i}>
-              <div className="lp-stat-value">
-                {s.prefix || ''}<AnimatedCounter value={s.value} suffix={s.suffix} />
-              </div>
-              <div className="lp-stat-label">{s.label}</div>
-            </div>
-          ))}
-        </div>
-      </FadeIn>
-    </section>
-  );
-}
-
-/* ═══ Features Grid ═════════════════════════════════════════════════ */
-function Features() {
-  const features = [
-    {
-      icon: Cpu,
-      title: 'ML Ensemble Engine',
-      desc: 'Dual-pipeline threat classification with LightGBM and XGBoost across 15 distinct attack vectors.',
-      wide: true,
-    },
+  const items = [
     {
       icon: Zap,
-      title: 'SOAR Automation',
-      desc: 'Millisecond playbook execution — IP blocking, rate limiting, and subnet isolation triggered autonomously.',
-    },
-    {
-      icon: BarChart3,
-      title: 'SOC 2 & ISO 27001',
-      desc: 'Continuous compliance tracking with audit-ready reports generated dynamically.',
+      tag: 'SOAR',
+      title: 'Autonomous response, in milliseconds',
+      body: 'IP block, WAF push, rate limit, account lock — 15 conditional playbooks plus a visual custom builder.',
     },
     {
       icon: Radar,
-      title: 'Live Threat Topography',
-      desc: 'Real-time spatial visualization mapping adversary lateral movement to MITRE ATT&CK kill chains.',
-      wide: true,
+      tag: 'ATTACK GRAPH',
+      title: 'Kill-chain topology, live',
+      body: 'D3.js by default; Neo4j when your incident volume outgrows a single graph in memory.',
+    },
+    {
+      icon: BarChart3,
+      tag: 'COMPLIANCE',
+      title: 'SOC 2 · ISO 27001 evidence, generated',
+      body: '15 controls, 5 evidence sections, printable audit-ready reports pulled from live data.',
     },
     {
       icon: Fingerprint,
-      title: 'UEBA Profiling',
-      desc: 'Dynamic behavioral baselines built on user and entity analytics for insider threat detection.',
+      tag: 'UEBA',
+      title: 'Behavioral baselines per user',
+      body: 'Hour-of-day, action frequency, failure rate. Z-score threshold triggers on real deviation.',
     },
     {
       icon: FileSearch,
-      title: 'Threat Intelligence',
-      desc: 'Multi-feed OSINT enrichment from AbuseIPDB, VirusTotal, and OTX with STIX/TAXII integration.',
+      tag: 'THREAT INTEL',
+      title: 'Four feeds, deduplicated in Redis',
+      body: 'AbuseIPDB · AlienVault OTX · VirusTotal · STIX/TAXII private feeds. 6-hour cache.',
     },
   ];
 
   return (
-    <section className="lp-features" id="features">
-      <FadeIn>
-        <div className="lp-section-label">Platform</div>
-        <h2 className="lp-section-title">Architecture that thinks in three dimensions</h2>
-        <p className="lp-section-desc">
-          Six integrated defense layers working in concert to detect, classify, and neutralize
-          threats before they reach your assets.
-        </p>
-      </FadeIn>
+    <section className="ed-stack" id="features">
+      <div className="ed-stack-head">
+        <Reveal>
+          <div className="ed-chapter">§ 02 · THE STACK</div>
+        </Reveal>
+        <Reveal delay={0.08}>
+          <h2 className="ed-hed ed-stack-title">
+            Six layers of defense, <em>arranged</em> like a broadsheet.
+          </h2>
+        </Reveal>
+      </div>
 
-      <div className="lp-features-grid">
-        {features.map((f, i) => (
-          <FadeIn key={i} delay={i * 0.08} className={f.wide ? 'lp-feature-card wide' : ''}>
-            <SpotlightCard
-              spotlightColor="rgba(74, 93, 79, 0.08)"
-              borderColor="rgba(255, 255, 255, 0.5)"
-              style={{
-                background: 'var(--lp-bg-card)',
-                backdropFilter: 'blur(16px)',
-                border: '1px solid var(--lp-border-light)',
-                borderRadius: 'var(--lp-radius)',
-                height: '100%',
-              }}
-            >
-              <div className="lp-feature-card" style={{ border: 'none', background: 'transparent' }}>
-                <div className="lp-feature-icon"><f.icon size={22} /></div>
-                <h3>{f.title}</h3>
-                <p>{f.desc}</p>
-                <div className="lp-feature-link">
-                  Learn more <ChevronRight size={14} />
+      <div className="ed-stack-grid">
+        {/* Cover story */}
+        <Reveal className="ed-stack-cover">
+          <article className="ed-story ed-story-cover" data-cursor="hover" data-cursor-label="READ">
+            <div className="ed-story-tag ed-mono">{cover.tag}</div>
+            <div className="ed-story-icon"><cover.icon size={22} /></div>
+            <h3 className="ed-hed">{cover.title}</h3>
+            <p className="ed-body">{cover.body}</p>
+            <div className="ed-story-stats">
+              {cover.stats.map((s) => (
+                <div key={s.k} className="ed-story-stat">
+                  <div className="ed-mono">{s.k}</div>
+                  <div className="ed-hed">{s.v}</div>
                 </div>
-              </div>
-            </SpotlightCard>
-          </FadeIn>
+              ))}
+            </div>
+            <div className="ed-story-read ed-mono">
+              Read More <ArrowUpRight size={12} />
+            </div>
+          </article>
+        </Reveal>
+
+        {items.map((it, i) => (
+          <Reveal key={it.title} delay={0.08 + i * 0.05}>
+            <article className="ed-story" data-cursor="hover" data-cursor-label="READ">
+              <div className="ed-story-tag ed-mono">{it.tag}</div>
+              <div className="ed-story-icon"><it.icon size={18} /></div>
+              <h3 className="ed-hed" style={{ fontSize: '1.35rem' }}>{it.title}</h3>
+              <p className="ed-body" style={{ fontSize: '0.92rem' }}>{it.body}</p>
+            </article>
+          </Reveal>
         ))}
       </div>
     </section>
   );
 }
 
-/* ═══ How It Works ══════════════════════════════════════════════════ */
-function HowItWorks() {
+/* ═══════════════════════════════════════════════════════════════════════
+   Field Manual — how it works
+   ═══════════════════════════════════════════════════════════════════════ */
+function FieldManual() {
   const steps = [
-    {
-      icon: Workflow,
-      title: 'Stream Ingestion',
-      desc: 'Encrypted log streams shipped via Kafka at 140K+ events per second with zero lag.',
-    },
-    {
-      icon: Cpu,
-      title: 'ML Classification',
-      desc: 'Neural ensemble analyzes each event across 15 threat vectors with 97.2% accuracy.',
-    },
-    {
-      icon: Fingerprint,
-      title: 'UEBA Profiling',
-      desc: 'Dynamic behavioral baselines detect anomalous patterns unique to each user and entity.',
-    },
-    {
-      icon: Zap,
-      title: 'Autonomous Response',
-      desc: 'SOAR playbooks execute remediation actions in under 200ms — before analysts receive alerts.',
-    },
+    { n: '01', title: 'Ship',    body: 'Drop the Node or Python SDK into your app. Every request is captured and batched to the ingest endpoint.' },
+    { n: '02', title: 'Detect',  body: '20 rule sets, statistical baselines, and an Isolation Forest evaluate every event with tenant scope.' },
+    { n: '03', title: 'Explain', body: 'SHAP-derived feature importance and MITRE technique mapping are attached to every incident.' },
+    { n: '04', title: 'Contain', body: 'A conditional playbook fires. IP blocked, account frozen, or a custom step you defined in the builder.' },
   ];
 
   return (
-    <section className="lp-how" id="process">
-      <div className="lp-how-inner">
-        <div>
-          <FadeIn>
-            <div className="lp-section-label">Process</div>
-            <h2 className="lp-section-title">Drop-in integration, instant protection</h2>
-            <p className="lp-section-desc">
-              TrustFlow was built when our offensive security team recognized the latency
-              in traditional SIEM platforms. We engineered an autonomous layer that remediates
-              threats before human analysts even see the alert.
-            </p>
-          </FadeIn>
+    <section className="ed-manual" id="process">
+      <div className="ed-manual-inner">
+        <div className="ed-manual-left">
+          <Reveal>
+            <div className="ed-chapter">§ 03 · FIELD MANUAL</div>
+          </Reveal>
+          <Reveal delay={0.08}>
+            <h2 className="ed-hed ed-manual-title">
+              Four steps. <em>One deploy.</em> No forwarders to babysit.
+            </h2>
+          </Reveal>
+          <Reveal delay={0.15}>
+            <div className="ed-terminal">
+              <div className="ed-terminal-bar">
+                <span className="dot dot-r" />
+                <span className="dot dot-y" />
+                <span className="dot dot-g" />
+                <span className="ed-terminal-file">app.js</span>
+              </div>
+              <pre className="ed-terminal-body">
+{`import { trustFlow } from '@trustflow/node';
 
-          <FadeIn delay={0.2}>
-            <div className="lp-terminal">
-              <div className="lp-terminal-bar">
-                <div className="lp-terminal-dot" style={{ background: '#EF4444' }} />
-                <div className="lp-terminal-dot" style={{ background: '#F59E0B' }} />
-                <div className="lp-terminal-dot" style={{ background: '#22C55E' }} />
-                <span className="lp-terminal-filename">app.js</span>
-              </div>
-              <div className="lp-terminal-code">
-                <span className="kw">import</span> {'{ trustFlow }'} <span className="kw">from</span> <span className="str">'@trustflow/node'</span>;<br /><br />
-                app.<span className="fn">use</span>(trustFlow({'{'}<br />
-                &nbsp;&nbsp;apiKey: process.env.<span className="val">TRUSTFLOW_KEY</span>,<br />
-                &nbsp;&nbsp;mode: <span className="str">'autonomous'</span><br />
-                {'}'}));
-              </div>
+app.use(trustFlow({
+  apiKey: process.env.TRUSTFLOW_KEY,
+  mode: 'autonomous',
+}));
+
+// That's it. Every request becomes an event.
+// Detection, scoring, and playbooks fire server-side.`}
+              </pre>
             </div>
-          </FadeIn>
+          </Reveal>
         </div>
 
-        <div className="lp-how-steps">
-          {steps.map((step, i) => (
-            <FadeIn key={i} delay={i * 0.12}>
-              <div className="lp-step">
-                <div className="lp-step-num">0{i + 1}</div>
+        <div className="ed-manual-right">
+          {steps.map((s, i) => (
+            <Reveal key={s.n} delay={i * 0.1}>
+              <div className="ed-step">
+                <div className="ed-step-num ed-display">{s.n}</div>
                 <div>
-                  <h4>{step.title}</h4>
-                  <p>{step.desc}</p>
+                  <h4 className="ed-hed" style={{ fontSize: '1.4rem', marginBottom: '0.4rem' }}>{s.title}</h4>
+                  <p className="ed-body">{s.body}</p>
                 </div>
               </div>
-            </FadeIn>
+            </Reveal>
           ))}
         </div>
       </div>
@@ -358,112 +447,333 @@ function HowItWorks() {
   );
 }
 
-/* ═══ CTA Section ═══════════════════════════════════════════════════ */
-function CTA() {
-  const [email, setEmail] = useState('');
-  const [status, setStatus] = useState('idle');
+/* ═══════════════════════════════════════════════════════════════════════
+   Pricing — editorial chapter numbering
+   ═══════════════════════════════════════════════════════════════════════ */
+function Pricing() {
+  const navigate = useNavigate();
+  const [billing, setBilling] = useState('annual');
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    setStatus('sending');
-    setTimeout(() => setStatus('done'), 1500);
-  };
+  const plans = [
+    {
+      roman: 'I',
+      name: 'Community',
+      tagline: 'Self-hosted. Open source. Forever.',
+      priceMonthly: 0, priceAnnual: 0,
+      cta: 'Start Free',
+      onClick: () => navigate('/register'),
+      features: [
+        'Full SOC dashboard, 20+ pages',
+        '20 signature rules · UEBA · Isolation Forest',
+        '~1M events / month practical',
+        'Single tenant, 3 applications',
+        'Community support (GitHub)',
+      ],
+    },
+    {
+      roman: 'II',
+      name: 'Professional',
+      tagline: 'For SOC teams that want to sleep.',
+      priceMonthly: 299, priceAnnual: 249,
+      featured: true,
+      cta: 'Start 14-day trial',
+      onClick: () => navigate('/register'),
+      features: [
+        'Everything in Community',
+        'Multi-tenant, unlimited applications',
+        'Up to 50M events / month',
+        'SIEM connectors · SHAP explainability',
+        'Threat intel · SOAR playbooks',
+        'Email + Slack support · 24h SLA',
+      ],
+    },
+    {
+      roman: 'III',
+      name: 'Enterprise',
+      tagline: 'Compliance, scale, dedicated engineer.',
+      priceMonthly: null, priceAnnual: null,
+      cta: 'Contact Sales',
+      onClick: () => document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' }),
+      features: [
+        'Everything in Professional',
+        'Unlimited events · Kafka streaming',
+        'Neo4j attack graph backend',
+        'STIX/TAXII private feeds',
+        'SOC 2 / ISO 27001 evidence reports',
+        'SSO / SAML, custom RBAC',
+        'Dedicated support engineer',
+      ],
+    },
+  ];
 
   return (
-    <section className="lp-cta" id="contact">
-      <div className="lp-cta-orb" />
-      <div className="lp-cta-orb lp-cta-orb-2" />
-      <div className="lp-cta-inner">
-        <FadeIn>
-          <div style={{ marginBottom: '2rem' }}>
-            <div className="lp-nav-logo-icon" style={{ margin: '0 auto 1.5rem', width: 56, height: 56, borderRadius: 16 }}>
-              <Lock size={24} />
-            </div>
+    <section className="ed-pricing" id="pricing">
+      <div className="ed-pricing-head">
+        <Reveal>
+          <div className="ed-chapter">§ 04 · PRICING</div>
+        </Reveal>
+        <Reveal delay={0.08}>
+          <h2 className="ed-hed ed-pricing-title">
+            Three chapters. <em>One is free.</em> The rest scale with your SOC.
+          </h2>
+        </Reveal>
+
+        <Reveal delay={0.15}>
+          <div className="ed-pricing-toggle" role="tablist" aria-label="Billing period">
+            <button
+              role="tab" aria-selected={billing === 'monthly'}
+              className={billing === 'monthly' ? 'active' : ''}
+              onClick={() => setBilling('monthly')}
+              data-cursor="hover"
+            >Monthly</button>
+            <button
+              role="tab" aria-selected={billing === 'annual'}
+              className={billing === 'annual' ? 'active' : ''}
+              onClick={() => setBilling('annual')}
+              data-cursor="hover"
+            >Annual <span className="save">− 17%</span></button>
           </div>
-          <h2>Ready to secure your infrastructure?</h2>
-          <p>
-            Deploy TrustFlow today or contact our team for enterprise licensing
-            and dedicated support.
-          </p>
-          <form className="lp-cta-form" onSubmit={handleSubmit}>
-            <label htmlFor="cta-email" style={{ position: 'absolute', width: '1px', height: '1px', padding: 0, margin: '-1px', overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', border: 0 }}>
-              Email address
-            </label>
-            <input
-              id="cta-email"
-              type="email"
-              required
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="name@company.com"
-            />
-            <button className="lp-btn lp-btn-primary" type="submit">
-              {status === 'idle' ? 'Request Access' : status === 'sending' ? 'Sending...' : 'Received ✓'}
-            </button>
-          </form>
-        </FadeIn>
+        </Reveal>
       </div>
+
+      <div className="ed-pricing-grid">
+        {plans.map((p, i) => {
+          const price = billing === 'annual' ? p.priceAnnual : p.priceMonthly;
+          return (
+            <Reveal key={p.name} delay={i * 0.1}>
+              <div className={`ed-plan ${p.featured ? 'featured' : ''}`}>
+                {p.featured && (
+                  <div className="ed-plan-badge ed-mono"><Sparkles size={11} /> MOST POPULAR</div>
+                )}
+                <div className="ed-plan-roman ed-display">{p.roman}</div>
+                <div className="ed-plan-name ed-hed">{p.name}</div>
+                <div className="ed-plan-tagline">{p.tagline}</div>
+
+                <div className="ed-plan-price">
+                  {price === null ? (
+                    <span className="ed-plan-price-val ed-display">Custom</span>
+                  ) : price === 0 ? (
+                    <>
+                      <span className="ed-plan-price-val ed-display">$0</span>
+                      <span className="ed-plan-price-unit">forever</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="ed-plan-currency">$</span>
+                      <span className="ed-plan-price-val ed-display">{price}</span>
+                      <span className="ed-plan-price-unit">/ month</span>
+                    </>
+                  )}
+                </div>
+                {price !== null && price > 0 && billing === 'annual' && (
+                  <div className="ed-plan-billing ed-mono">BILLED ANNUALLY</div>
+                )}
+
+                <MagneticButton
+                  className={`ed-btn ${p.featured ? 'ed-btn-primary' : 'ed-btn-outline'} ed-plan-cta`}
+                  data-cursor-label="CHOOSE"
+                  onClick={p.onClick}
+                >
+                  {p.cta} <ArrowRight size={14} />
+                </MagneticButton>
+
+                <hr className="ed-rule-hair" />
+
+                <ul className="ed-plan-features">
+                  {p.features.map((f) => (
+                    <li key={f}><Check size={13} /> <span>{f}</span></li>
+                  ))}
+                </ul>
+              </div>
+            </Reveal>
+          );
+        })}
+      </div>
+
+      <Reveal delay={0.4}>
+        <div className="ed-pricing-foot ed-mono">
+          <span>ALL PLANS · SSL · DAILY BACKUPS · CANCEL ANY TIME</span>
+          <span className="sep">·</span>
+          <a href="#contact" data-cursor="hover">Need a custom quote?</a>
+        </div>
+      </Reveal>
     </section>
   );
 }
 
-/* ═══ Footer ════════════════════════════════════════════════════════ */
-function Footer() {
+/* ═══════════════════════════════════════════════════════════════════════
+   CTA — the final word
+   ═══════════════════════════════════════════════════════════════════════ */
+function FinalWord() {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const onSubmit = (e) => {
+    e.preventDefault();
+    navigate('/register', { state: { email } });
+  };
+
   return (
-    <footer className="lp-footer">
-      <div className="lp-footer-inner">
-        <div className="lp-footer-top">
-          <div className="lp-footer-brand">
-            <div className="lp-nav-logo">
-              <div className="lp-nav-logo-icon"><Shield size={18} /></div>
-              <span>TrustFlow</span>
+    <section className="ed-final" id="contact">
+      <Reveal>
+        <div className="ed-chapter">§ 05 · THE FINAL WORD</div>
+      </Reveal>
+      <Reveal delay={0.08}>
+        <h2 className="ed-display ed-final-head">
+          Ready to <em>stop reading</em> alerts and start closing them?
+        </h2>
+      </Reveal>
+      <Reveal delay={0.16}>
+        <p className="ed-dek ed-final-dek">
+          Deploy TrustFlow in ten minutes on your own hardware, or drop your
+          email — we'll write to you when the hosted tier opens for early access.
+        </p>
+      </Reveal>
+      <Reveal delay={0.24}>
+        <form className="ed-final-form" onSubmit={onSubmit}>
+          <input
+            type="email" required
+            value={email} onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@company.com"
+            data-cursor="hover"
+          />
+          <MagneticButton
+            as="button"
+            type="submit"
+            className="ed-btn ed-btn-primary"
+            data-cursor-label="SEND"
+          >
+            Get Started <ArrowRight size={14} />
+          </MagneticButton>
+        </form>
+      </Reveal>
+    </section>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Footer / Colophon
+   ═══════════════════════════════════════════════════════════════════════ */
+function Colophon() {
+  const navigate = useNavigate();
+  const link = (path, external) => (e) => {
+    if (external) return;
+    e.preventDefault();
+    navigate(path);
+  };
+
+  const cols = [
+    {
+      title: 'Platform',
+      links: [
+        { label: 'Features',    href: '#features' },
+        { label: 'Process',     href: '#process' },
+        { label: 'Pricing',     href: '#pricing' },
+        { label: 'Benchmarks',  href: '/benchmarks', internal: true },
+      ],
+    },
+    {
+      title: 'Resources',
+      links: [
+        { label: 'Documentation', href: '/docs', internal: true },
+        { label: 'API Reference', href: '/api/v1/docs', external: true },
+        { label: 'Status',        href: '/status', internal: true },
+        { label: 'GitHub',        href: GITHUB_URL, external: true },
+      ],
+    },
+    {
+      title: 'Company',
+      links: [
+        { label: 'Security',              href: '/security', internal: true },
+        { label: 'Privacy',               href: '/privacy', internal: true },
+        { label: 'Terms',                 href: '/terms', internal: true },
+        { label: 'Responsible Disclosure', href: '/security/disclosure', internal: true },
+      ],
+    },
+  ];
+
+  return (
+    <footer className="ed-colophon">
+      <hr className="ed-rule-double" />
+
+      <div className="ed-colophon-inner">
+        <div className="ed-colophon-brand">
+          <div className="ed-nav-brand">
+            <div className="ed-nav-brand-mark"><Shield size={16} /></div>
+            <div className="ed-nav-brand-name ed-hed">TrustFlow</div>
+          </div>
+          <p className="ed-body">
+            Open-source multi-tenant SOC platform. Hybrid rule + statistical + ML
+            detection, SOAR automation, and compliance evidence in one Docker stack.
+          </p>
+          <div className="ed-colophon-socials">
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-cursor="hover" aria-label="GitHub"><Github size={16} /></a>
+            <a href="https://twitter.com" target="_blank" rel="noopener noreferrer" data-cursor="hover" aria-label="Twitter"><Twitter size={16} /></a>
+          </div>
+        </div>
+
+        <div className="ed-colophon-cols">
+          {cols.map((c) => (
+            <div key={c.title} className="ed-colophon-col">
+              <h5 className="ed-mono">{c.title}</h5>
+              {c.links.map((l) => (
+                <a
+                  key={l.label}
+                  href={l.href}
+                  onClick={l.internal ? link(l.href) : undefined}
+                  target={l.external ? '_blank' : undefined}
+                  rel={l.external ? 'noopener noreferrer' : undefined}
+                  data-cursor="hover"
+                >
+                  {l.label}
+                  {l.external && <ExternalLink size={10} style={{ opacity: 0.5, marginLeft: 4 }} />}
+                </a>
+              ))}
             </div>
-            <p>Enterprise AI defense platform engineered for zero trust architectures and high-velocity hostile environments.</p>
-          </div>
-
-          <div className="lp-footer-cols">
-            {[
-              { title: 'Platform', links: ['ML Ensemble', 'Threat Graph', 'SOAR Engine', 'Compliance'] },
-              { title: 'Resources', links: ['Documentation', 'API Reference', 'SDK Downloads', 'Status'] },
-              { title: 'Company', links: ['About', 'Blog', 'Privacy', 'Terms'] },
-            ].map(col => (
-              <div className="lp-footer-col" key={col.title}>
-                <h5>{col.title}</h5>
-                {col.links.map(l => (
-                  <a key={l} href="#">
-                    {l} <ExternalLink size={10} style={{ opacity: 0.4 }} />
-                  </a>
-                ))}
-              </div>
-            ))}
-          </div>
+          ))}
         </div>
+      </div>
 
-        <div className="lp-footer-bottom">
-          <span>© 2026 TrustFlow. All rights reserved.</span>
-          <div className="lp-footer-socials">
-            <a href="#"><Github size={18} /></a>
-            <a href="#"><Twitter size={18} /></a>
-          </div>
-        </div>
+      <div className="ed-colophon-bottom ed-mono">
+        <span>© 2026 TRUSTFLOW · SET IN FRAUNCES &amp; INSTRUMENT SANS · MIT LICENSE</span>
       </div>
     </footer>
   );
 }
 
-/* ═══ Main Landing Page ═════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════════════════
+   Root
+   ═══════════════════════════════════════════════════════════════════════ */
 export default function LandingPage() {
+  // Apply the editorial theme to <body> only while this page is mounted.
+  useEffect(() => {
+    document.body.classList.add('ed-theme');
+    return () => document.body.classList.remove('ed-theme');
+  }, []);
+
   return (
-    <div className="landing-root">
-      <Nav />
-      <main>
-        <Hero />
-        <Stats />
-        <Features />
-        <HowItWorks />
-        <CTA />
-      </main>
-      <Footer />
+    <div className="ed-root">
+      <CustomCursor />
+      <ScrollProgress />
+
+      <Masthead />
+      <Hero />
+      <WireTicker />
+      <ByTheNumbers />
+      <TheStack />
+      <FieldManual />
+
+      {/* Signature moment — pinned kinetic statement */}
+      <div id="signature">
+        <KineticStatement
+          eyebrow="§ INTERSTITIAL · A NOTE FROM THE EDITORS"
+          words={["We don't", 'blink.', 'We', 'block.']}
+          footnote="The median SOC sees an alert about 4 seconds after a breach begins. TrustFlow's built-in playbooks act in 68 milliseconds — measured, not marketed."
+        />
+      </div>
+
+      <Pricing />
+      <FinalWord />
+      <Colophon />
     </div>
   );
 }

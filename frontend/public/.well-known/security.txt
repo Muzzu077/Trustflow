@@ -1,0 +1,6 @@
+Contact: mailto:security@trustflow.dev
+Expires: 2027-07-02T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://trustflow.welocalhost.com/.well-known/security.txt
+Policy: https://trustflow.welocalhost.com/security/disclosure
+Acknowledgments: https://trustflow.welocalhost.com/security

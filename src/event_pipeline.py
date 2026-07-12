@@ -352,7 +352,7 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
     anomaly_score = get_anomaly_score(ev, db)
 
     # 3. Evaluate Threat Intelligence Correlation
-    ti_res = correlate_threat_intel(ip=ev.get("ip"), db=db)
+    ti_res = correlate_threat_intel(ip=ev.get("ip"), db=db, tenant_id=tenant_id)
     threat_intel_score = ti_res["threat_score"]
     threat_intel_reason = ti_res["reason"]
     if ti_res["is_malicious"] and attack_type == "normal":

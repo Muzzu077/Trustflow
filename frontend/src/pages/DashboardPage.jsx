@@ -126,11 +126,12 @@ export default function DashboardPage() {
       <div style={{ marginBottom: 28, position: 'relative' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: 24, color: isCritical ? 'var(--accent-red)' : 'var(--text-primary)', letterSpacing: 1 }}>
-              TRUSTFLOW SOC
-            </div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', letterSpacing: 4, textTransform: 'uppercase', marginTop: 4 }}>
-              Security Operations Center — Live Monitoring
+            <div className="ed-page-head-eyebrow">§ COMMAND DECK · LIVE MONITORING</div>
+            <h1 className="ed-page-head-title" style={{ color: isCritical ? 'var(--accent-red)' : 'var(--text-primary)' }}>
+              {isCritical ? <>Under <em>fire.</em></> : <>All <em>quiet.</em></>}
+            </h1>
+            <div className="ed-page-head-dek" style={{ fontSize: '0.88rem' }}>
+              Real-time SOC telemetry across every registered application and tenant.
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
@@ -143,7 +144,7 @@ export default function DashboardPage() {
                 const formData = new FormData();
                 formData.append('file', e.target.files[0]);
                 try {
-                  const res = await fetch(`${apiBase}/api/ingest/csv`, { method: 'POST', body: formData });
+                  const res = await fetch(`${apiBase}/api/v1/ingest/csv`, { method: 'POST', body: formData });
                   if (res.ok) {
                     const data = await res.json();
                     alert(`✅ Real data uploaded! ${data.events_count} events queued for ML ingestion.`);

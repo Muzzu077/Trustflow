@@ -4,15 +4,13 @@ sqlalchemy
 pandas
 scikit-learn
 numpy
-tensorflow
+# tensorflow
 joblib
 twilio
 requests
 fastapi
 uvicorn[standard]
 python-multipart
-lightgbm
-xgboost
 hdbscan
 networkx
 psycopg2-binary
@@ -30,3 +28,4 @@ fakeredis>=2.20
 PyYAML
 pyotp
 qrcode
+alembic
