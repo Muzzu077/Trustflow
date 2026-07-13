@@ -1209,3 +1209,27 @@ select.input option { background: var(--bg-elevated); }
   margin: 0 auto;
   line-height: 1.6;
 }
+
+/* ─── Premium Skeleton Loaders ───────────────────────────── */
+.skeleton-loading {
+  background: var(--bg-glass) !important;
+  pointer-events: none;
+}
+
+.skeleton-line {
+  background: linear-gradient(90deg, rgba(20, 17, 15, 0.08) 25%, rgba(20, 17, 15, 0.15) 50%, rgba(20, 17, 15, 0.08) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s infinite var(--ease-out);
+  border-radius: 4px;
+}
+
+.skeleton-circle {
+  background: linear-gradient(90deg, rgba(20, 17, 15, 0.08) 25%, rgba(20, 17, 15, 0.15) 50%, rgba(20, 17, 15, 0.08) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s infinite var(--ease-out);
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Search, Bell, LogOut, ChevronRight } from 'lucide-react';
 import './index.css';
 import './design/editorial.css';
 import './design/dashboard.css';
@@ -52,7 +53,7 @@ const SecurityTimelinePage  = lazy(() => import('./pages/SecurityTimelinePage'))
 import { authMe, authLogout } from './api/client';
 
 /* ─────────────────────────────────────────────────────────────────────
-   Editorial top bar — live pulse pill, section-title breadcrumb, byline
+   TopBar — compact dark SOC bar with breadcrumb, search, notifications
    ───────────────────────────────────────────────────────────────────── */
 const ROUTE_TITLES = {
   '/':                { section: 'Operations', title: 'Command Deck' },
@@ -79,7 +80,144 @@ const ROUTE_TITLES = {
   '/admin/users':     { section: 'Admin',      title: 'Users' },
 };
 
-function EditorialTopBar({ user, onLogout }) {
+const topBarStyles = {
+  bar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '0 24px',
+    height: 52,
+    background: 'var(--bg-surface, #0D1117)',
+    borderBottom: '1px solid var(--border-dim, rgba(48,54,61,0.6))',
+    fontFamily: "var(--font-body, 'Inter', system-ui, sans-serif)",
+    flexShrink: 0,
+  },
+  left: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+  },
+  section: {
+    fontSize: '0.78rem',
+    fontWeight: 500,
+    color: 'var(--text-muted, #6E7681)',
+  },
+  sep: {
+    color: 'var(--text-muted, #6E7681)',
+    opacity: 0.4,
+  },
+  title: {
+    fontSize: '0.82rem',
+    fontWeight: 600,
+    color: 'var(--text-primary, #E6EDF3)',
+  },
+  right: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '5px 12px',
+    background: 'var(--bg-hover, #1C2333)',
+    border: '1px solid var(--border-dim, rgba(48,54,61,0.6))',
+    borderRadius: 6,
+    color: 'var(--text-muted, #6E7681)',
+    fontSize: '0.75rem',
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    transition: 'border-color 0.15s',
+  },
+  kbd: {
+    fontSize: '0.65rem',
+    padding: '1px 5px',
+    borderRadius: 3,
+    background: 'var(--bg-elevated, #161B22)',
+    border: '1px solid var(--border-dim, rgba(48,54,61,0.6))',
+    color: 'var(--text-muted, #6E7681)',
+    fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)",
+  },
+  iconBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 34,
+    height: 34,
+    borderRadius: 6,
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--text-secondary, #8B949E)',
+    cursor: 'pointer',
+    transition: 'background 0.15s, color 0.15s',
+    position: 'relative',
+  },
+  notifDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    background: 'var(--accent, #00D4FF)',
+    border: '1.5px solid var(--bg-surface, #0D1117)',
+  },
+  avatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 6,
+    background: 'linear-gradient(135deg, rgba(0,212,255,0.2), rgba(0,212,255,0.05))',
+    border: '1px solid rgba(0,212,255,0.2)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '0.7rem',
+    fontWeight: 600,
+    color: 'var(--accent, #00D4FF)',
+    flexShrink: 0,
+  },
+  userName: {
+    fontSize: '0.78rem',
+    fontWeight: 500,
+    color: 'var(--text-primary, #E6EDF3)',
+    maxWidth: 120,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  adminBadge: {
+    fontSize: '0.6rem',
+    fontWeight: 600,
+    letterSpacing: '0.06em',
+    padding: '1px 5px',
+    borderRadius: 3,
+    background: 'rgba(0,212,255,0.12)',
+    color: 'var(--accent, #00D4FF)',
+    border: '1px solid rgba(0,212,255,0.2)',
+  },
+  logoutBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 34,
+    height: 34,
+    borderRadius: 6,
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--text-muted, #6E7681)',
+    cursor: 'pointer',
+    transition: 'background 0.15s, color 0.15s',
+  },
+  divider: {
+    width: 1,
+    height: 24,
+    background: 'var(--border-dim, rgba(48,54,61,0.6))',
+    margin: '0 4px',
+  },
+};
+
+function TopBar({ user, onLogout }) {
   const location = useLocation();
   const crumb = useMemo(() => {
     const exact = ROUTE_TITLES[location.pathname];
@@ -91,25 +229,67 @@ function EditorialTopBar({ user, onLogout }) {
     return match ? ROUTE_TITLES[match] : { section: 'TrustFlow', title: 'Dashboard' };
   }, [location.pathname]);
 
-  const name = (user?.display_name || user?.email || 'Operator').toUpperCase();
+  const name = user?.display_name || user?.email || 'Operator';
+  const initials = name.split(/[\s@]+/).slice(0, 2).map(s => s[0]?.toUpperCase() || '').join('');
 
   return (
-    <div className="ed-topbar">
-      <div className="ed-topbar-left">
-        <span className="ed-topbar-live"><span className="dot" />LIVE</span>
-        <div className="ed-topbar-crumb">
-          <span className="ed-topbar-crumb-section">§ {crumb.section}</span>
-          <span className="ed-topbar-crumb-sep">/</span>
-          <span className="ed-topbar-crumb-current">{crumb.title}</span>
-        </div>
+    <div style={topBarStyles.bar} className="ed-topbar-wrapper">
+      {/* Left — breadcrumb */}
+      <div style={topBarStyles.left}>
+        <span style={topBarStyles.section} className="ed-mono">{crumb.section}</span>
+        <ChevronRight size={12} style={topBarStyles.sep} />
+        <span style={{ ...topBarStyles.title, fontFamily: 'var(--ed-serif)', fontSize: '1.05rem', fontWeight: 650 }}>{crumb.title}</span>
       </div>
-      <div className="ed-topbar-right">
-        <span className="ed-topbar-byline">
-          Filed by
-          <span className="name">{name}</span>
-          {user?.role === 'admin' && <span className="admin">ADMIN</span>}
+
+      {/* Center - Current Security Status indicator */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(74,93,79,0.06)', padding: '4px 12px', borderRadius: 100, border: '1px solid var(--border-accent)' }}>
+        <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green, #059669)', display: 'inline-block' }} />
+        <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+          SECURE · 88 (A-)
         </span>
-        <button className="ed-topbar-logout" onClick={onLogout}>Disconnect</button>
+      </div>
+
+      {/* Right — search, notifications, user, logout */}
+      <div style={topBarStyles.right}>
+        <button style={topBarStyles.searchBtn} title="Search (⌘K)">
+          <Search size={13} />
+          Search
+          <kbd style={topBarStyles.kbd}>⌘K</kbd>
+        </button>
+
+        <button
+          style={topBarStyles.iconBtn}
+          title="Notifications"
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover, #1C2333)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+        >
+          <Bell size={16} />
+          <span style={topBarStyles.notifDot} />
+        </button>
+
+        <div style={topBarStyles.divider} />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{
+            ...topBarStyles.avatar,
+            width: 30, height: 30, borderRadius: 6,
+            background: 'var(--accent)', color: 'var(--bg-base)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: '0.75rem', fontWeight: 650
+          }}>{initials}</div>
+          <span style={topBarStyles.userName}>{name}</span>
+          {user?.role === 'admin' && <span style={topBarStyles.adminBadge}>ADMIN</span>}
+        </div>
+
+        <button
+          style={topBarStyles.logoutBtn}
+          onClick={onLogout}
+          title="Log out"
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover, #1C2333)'; e.currentTarget.style.color = '#f85149'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-muted, #6E7681)'; }}
+        >
+          <LogOut size={16} />
+        </button>
       </div>
     </div>
   );
@@ -145,17 +325,39 @@ function UserRefresher({ onUser }) {
   return null;
 }
 
-// Fallback shown while a lazy chunk is loading.
+/* Skeleton loader fallback shown while a lazy chunk is loading */
 function RouteFallback() {
+  const skeletonLine = (width, delay = 0) => ({
+    height: 14,
+    width,
+    borderRadius: 6,
+    background: 'var(--bg-hover, #1C2333)',
+    animation: `skeleton-pulse 1.5s ease-in-out ${delay}s infinite`,
+  });
+
   return (
     <div style={{
       minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      flexDirection: 'column', gap: 16,
-      color: 'var(--text-primary)',
+      flexDirection: 'column', padding: 40,
     }}>
-      <div className="spinner" />
-      <div className="loading-text" style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-        Loading…
+      <style>{`
+        @keyframes skeleton-pulse {
+          0%, 100% { opacity: 0.4; }
+          50% { opacity: 1; }
+        }
+      `}</style>
+      <div style={{ width: '100%', maxWidth: 600, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={skeletonLine('40%', 0)} />
+        <div style={skeletonLine('70%', 0.1)} />
+        <div style={skeletonLine('55%', 0.2)} />
+        <div style={{ height: 8 }} />
+        <div style={{ display: 'flex', gap: 12 }}>
+          <div style={{ ...skeletonLine('100%', 0.3), height: 100, borderRadius: 8 }} />
+          <div style={{ ...skeletonLine('100%', 0.4), height: 100, borderRadius: 8 }} />
+          <div style={{ ...skeletonLine('100%', 0.5), height: 100, borderRadius: 8 }} />
+        </div>
+        <div style={skeletonLine('60%', 0.6)} />
+        <div style={skeletonLine('45%', 0.7)} />
       </div>
     </div>
   );
@@ -252,7 +454,7 @@ function App() {
         <UserRefresher onUser={setUser} />
         <Sidebar role={user?.role} />
         <main className="main-content">
-          <EditorialTopBar user={user} onLogout={handleLogout} />
+          <TopBar user={user} onLogout={handleLogout} />
 
           <Suspense fallback={<RouteFallback />}>
             <Routes>

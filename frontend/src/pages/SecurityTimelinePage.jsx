@@ -96,9 +96,36 @@ export default function SecurityTimelinePage() {
 
   if (loading) {
     return (
-      <div className="loading" style={{ padding: 60 }}>
-        <div className="spinner" />
-        <div className="loading-text">Reconstructing Unified Security Timeline...</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24, padding: '20px 0 40px 0' }} className="ed-fade">
+        <div className="grid-3">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="card skeleton-loading" style={{ height: 110, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)', position: 'relative', overflow: 'hidden' }}>
+              <div className="skeleton-line" style={{ width: '40%', height: 12, margin: 12 }} />
+              <div className="skeleton-line" style={{ width: '20%', height: 32, margin: '0 12px 8px' }} />
+              <div className="skeleton-line" style={{ width: '70%', height: 10, margin: '0 12px' }} />
+            </div>
+          ))}
+        </div>
+        <div className="grid-3" style={{ gridTemplateColumns: '320px 1fr', gap: 16 }}>
+          <div className="card skeleton-loading" style={{ height: 260, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+            <div className="skeleton-line" style={{ width: '60%', height: 14, margin: '16px 20px 24px' }} />
+            <div className="skeleton-line" style={{ width: '80%', height: 36, margin: '0 20px 16px' }} />
+            <div className="skeleton-line" style={{ width: '80%', height: 36, margin: '0 20px 16px' }} />
+            <div className="skeleton-line" style={{ width: '80%', height: 36, margin: '0 20px 16px' }} />
+          </div>
+          <div className="card skeleton-loading" style={{ height: 420, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+            <div className="skeleton-line" style={{ width: '30%', height: 14, margin: '20px 20px 24px' }} />
+            {[1, 2, 3, 4].map(j => (
+              <div key={j} style={{ display: 'flex', gap: 16, margin: '0 20px 20px' }}>
+                <div className="skeleton-circle" style={{ width: 34, height: 34, borderRadius: 8 }} />
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="skeleton-line" style={{ width: '40%', height: 12 }} />
+                  <div className="skeleton-line" style={{ width: '90%', height: 10 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

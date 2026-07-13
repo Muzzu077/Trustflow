@@ -9,6 +9,8 @@ import { getSeverity, formatDateTime } from '../utils/helpers';
 import { RiskBadge, AttackTypeBadge } from '../components/Badges';
 import LiveFeed from '../components/LiveFeed';
 import PredictionWidget from '../components/PredictionWidget';
+import TrustScoreRing from '../components/TrustScoreRing';
+import GlobalThreatPulse from '../components/GlobalThreatPulse';
 
 // Country flag emoji helper (ISO-2)
 function flagEmoji(code) {
@@ -67,6 +69,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [pulse, setPulse] = useState(false);
   const [queueHealth, setQueueHealth] = useState(null);
+  const [selectedCountryFilter, setSelectedCountryFilter] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -114,10 +117,17 @@ export default function DashboardPage() {
   const radarData = Object.entries(attackMap).slice(0, 6).map(([type, count]) => ({ type: type.replace('_', ' ').toUpperCase(), count }));
 
   const criticalCount = stats.critical_events || 0;
-  const openIncidents = incidents.filter(i => i.status === 'OPEN').length;
+  // Apply interactive filter from Global Threat Pulse if present
+  const filteredIncidents = selectedCountryFilter 
+    ? incidents.filter(i => (i.country_code || '').toUpperCase() === selectedCountryFilter.toUpperCase())
+    : incidents;
+
+  const openIncidents = filteredIncidents.filter(i => i.status === 'OPEN').length;
   const isCritical = criticalCount > 0;
 
-  const recentCritical = incidents.filter(i => i.status === 'OPEN').slice(0, 5);
+  const recentCritical = filteredIncidents.filter(i => i.status === 'OPEN').slice(0, 5);
+
+  const securityScore = Math.max(10, 100 - Math.round(stats.avg_risk || 0));
 
   return (
     <div className="page-enter" style={{ minHeight: '100vh' }}>
@@ -181,26 +191,9 @@ export default function DashboardPage() {
           </span>
         </div>
 
-      {/* Threat Level Gauge */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 24 }}>
-        <div style={{ position: 'relative', width: 160, height: 160 }}>
-          <svg viewBox="0 0 120 120" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-            <circle cx="60" cy="60" r="52" fill="none" stroke="var(--border-dim)" strokeWidth="6" />
-            <circle cx="60" cy="60" r="52" fill="none"
-              stroke={isCritical ? '#B91C1C' : (stats.avg_risk || 0) >= 50 ? '#D97706' : 'var(--accent)'}
-              strokeWidth="6" strokeLinecap="round"
-              strokeDasharray={`${((stats.avg_risk || 0) / 100) * 327} 327`}
-              className="gauge-ring"
-              style={{ filter: `drop-shadow(0 0 8px ${isCritical ? 'rgba(185,28,28,0.4)' : 'rgba(74,93,79,0.4)'})` }}
-            />
-          </svg>
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: 32, color: isCritical ? 'var(--accent-red)' : 'var(--text-primary)' }}>
-              {Math.round(stats.avg_risk || 0)}
-            </div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 8, color: 'var(--text-muted)', letterSpacing: 3, textTransform: 'uppercase' }}>THREAT LEVEL</div>
-          </div>
-        </div>
+      {/* Threat Level Gauge replaced with Trust Score Ring */}
+      <div style={{ display: 'flex', justifyContent: 'center', margin: '24px 0' }}>
+        <TrustScoreRing score={securityScore} trend={stats.avg_risk < 20 ? "+4" : "-1"} size={160} />
       </div>
       </div>
 
@@ -289,6 +282,22 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* ── Global Threat Pulse (Signature Component) ── */}
+      <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: '24px 20px', boxShadow: 'var(--shadow-sm)', marginBottom: 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', letterSpacing: 3, textTransform: 'uppercase', fontWeight: 600 }}>🌐 Global Threat Pulse</div>
+            <p style={{ margin: '4px 0 0 0', fontSize: 12, color: 'var(--text-muted)' }}>Interactive attack origins and incoming vector stream. Click a country to filter incidents.</p>
+          </div>
+          {selectedCountryFilter && (
+            <button className="btn btn-ghost" style={{ fontSize: 11, color: 'var(--accent-red)' }} onClick={() => setSelectedCountryFilter(null)}>
+              RESET FILTER [ {selectedCountryFilter} ] ✕
+            </button>
+          )}
+        </div>
+        <GlobalThreatPulse onSelectCountry={setSelectedCountryFilter} />
+      </div>
+
       {/* ── Bottom Row ── */}
       <div className="dash-bottom">
 
@@ -299,7 +308,9 @@ export default function DashboardPage() {
             <button className="btn btn-ghost" style={{ fontSize: 10, padding: '4px 10px' }} onClick={() => navigate('/incidents')}>VIEW ALL →</button>
           </div>
           {recentCritical.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '30px 0', fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--text-muted)' }}>NO ACTIVE INCIDENTS</div>
+            <div style={{ textAlign: 'center', padding: '30px 0', fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--text-muted)' }}>
+              {selectedCountryFilter ? `NO INCIDENTS FROM ${selectedCountryFilter}` : "NO ACTIVE INCIDENTS"}
+            </div>
           ) : recentCritical.map(inc => (
             <div key={inc.id} onClick={() => navigate(`/incidents/${inc.id}`)}
               style={{ padding: '12px 14px', background: 'var(--bg-glass)', borderRadius: 'var(--radius-md)', marginBottom: 8, border: '1px solid var(--border-dim)', cursor: 'pointer', transition: 'all 0.2s', backdropFilter: 'blur(8px)' }}
@@ -316,38 +327,8 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        {/* Right: Geo-Distribution + Prediction stacked */}
+        {/* Right: AI Prediction stacked */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-          {/* Geo Origin Panel */}
-          <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: 20, boxShadow: 'var(--shadow-sm)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', letterSpacing: 3, textTransform: 'uppercase', fontWeight: 500 }}>🌐 Attack Origins</div>
-              <button className="btn btn-ghost" style={{ fontSize: 10, padding: '4px 10px' }} onClick={() => navigate('/threat-intel')}>INTEL MAP →</button>
-            </div>
-            {geo.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '16px 0', fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--text-muted)' }}>NO GEO DATA YET</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {geo.slice(0, 6).map(({ country, count }) => {
-                  const maxCount = geo[0]?.count || 1;
-                  const pct = (count / maxCount) * 100;
-                  return (
-                    <div key={country} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontSize: 14, minWidth: 22 }}>{flagEmoji(country)}</span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-secondary)', minWidth: 30 }}>{country}</span>
-                      <div style={{ flex: 1, height: 4, background: 'var(--border-dim)', borderRadius: 2, overflow: 'hidden' }}>
-                        <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #4A5D4F, #6B8A73)', borderRadius: 2, boxShadow: '0 0 6px rgba(74,93,79,0.3)', transition: 'width 0.8s ease' }} />
-                      </div>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', minWidth: 22, textAlign: 'right' }}>{count}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* AI Prediction Widget */}
           <PredictionWidget />
         </div>
 
