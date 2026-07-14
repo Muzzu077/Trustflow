@@ -11,6 +11,10 @@ import LiveFeed from '../components/LiveFeed';
 import PredictionWidget from '../components/PredictionWidget';
 import TrustScoreRing from '../components/TrustScoreRing';
 import GlobalThreatPulse from '../components/GlobalThreatPulse';
+import ExecutiveSummary from '../components/ExecutiveSummary';
+import QuickActionDock from '../components/QuickActionDock';
+import AiInsightCard from '../components/AiInsightCard';
+import UnifiedSecurityTimeline from '../components/UnifiedSecurityTimeline';
 
 // Country flag emoji helper (ISO-2)
 function flagEmoji(code) {
@@ -168,13 +172,31 @@ export default function DashboardPage() {
   const recentCritical = filteredIncidents.filter(i => i.status === 'OPEN').slice(0, 5);
 
   const securityScore = Math.max(10, 100 - Math.round(stats.avg_risk || 0));
+  const fileInputRef = useRef(null);
+
+  const handleFileUpload = async (e) => {
+    if (!e.target.files?.length) return;
+    const formData = new FormData();
+    formData.append('file', e.target.files[0]);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/ingest/csv`, { method: 'POST', body: formData });
+      if (res.ok) {
+        const data = await res.json();
+        alert(`✅ Real data uploaded! ${data.events_count} events queued for ML ingestion.`);
+        load();
+      } else alert('❌ Upload failed.');
+    } catch (err) { alert('❌ Network error during upload. Is the API running?'); }
+  };
 
   return (
     <div className="page-enter" style={{ minHeight: '100vh' }}>
+      
+      {/* Hidden file upload */}
+      <input type="file" ref={fileInputRef} accept=".csv" style={{ display: 'none' }} onChange={handleFileUpload} />
 
       {/* ── Hero Header ── */}
       <div style={{ marginBottom: 28, position: 'relative' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
           <div>
             <div className="ed-page-head-eyebrow">§ COMMAND DECK · LIVE MONITORING</div>
             <h1 className="ed-page-head-title" style={{ color: isCritical ? 'var(--accent-red)' : 'var(--text-primary)' }}>
@@ -184,51 +206,48 @@ export default function DashboardPage() {
               Real-time SOC telemetry across every registered application and tenant.
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-            <label style={{ cursor: 'pointer', background: 'var(--bg-glass)', border: '1px solid var(--border-mid)', color: 'var(--text-secondary)', padding: '6px 14px', borderRadius: 'var(--radius-sm)', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 8, letterSpacing: 1, backdropFilter: 'blur(8px)' }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.45)'; e.currentTarget.style.boxShadow = 'var(--shadow-md)'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-glass)'; e.currentTarget.style.boxShadow = 'none'; e.currentTarget.style.transform = 'translateY(0)'; }}>
-              <span style={{ fontSize: 13 }}>📤</span> UPLOAD LOGS (CSV)
-              <input type="file" accept=".csv" style={{ display: 'none' }} onChange={async (e) => {
-                if (!e.target.files?.length) return;
-                const formData = new FormData();
-                formData.append('file', e.target.files[0]);
-                try {
-                  const res = await fetch(`${apiBase}/api/v1/ingest/csv`, { method: 'POST', body: formData });
-                  if (res.ok) {
-                    const data = await res.json();
-                    alert(`✅ Real data uploaded! ${data.events_count} events queued for ML ingestion.`);
-                  } else alert('❌ Upload failed.');
-                } catch (err) { alert('❌ Network error during upload. Is the API running?'); }
-              }} />
-            </label>
-            <div style={{ height: 16, width: 1, background: 'var(--border-mid)' }} />
-            {queueHealth && (
-              <span title={`pending: ${queueHealth.pending ?? 0}`} style={{
-                padding: '5px 12px', borderRadius: 'var(--radius-sm)', letterSpacing: 1,
-                background: queueHealth.mode === 'async' ? 'rgba(5,150,105,0.08)' : 'rgba(217,119,6,0.08)',
-                border: `1px solid ${queueHealth.mode === 'async' ? 'rgba(5,150,105,0.25)' : 'rgba(217,119,6,0.3)'}`,
-                color: queueHealth.mode === 'async' ? 'var(--accent-green)' : 'var(--accent-amber)',
-              }}>
-                {queueHealth.mode === 'async'
-                  ? `ASYNC · ${queueHealth.queued ?? 0} QUEUED`
-                  : 'SYNC FALLBACK'}
-              </span>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)', boxShadow: '0 0 8px rgba(74,93,79,0.5)', animation: 'pulse-live 2s ease-in-out infinite', display: 'inline-block' }}/>
-              <span style={{ color: 'var(--accent)', fontWeight: 600 }}>LIVE</span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            {/* Quick Action Dock */}
+            <QuickActionDock
+              navigate={navigate}
+              onUploadClick={() => fileInputRef.current?.click()}
+              onSearchClick={() => {
+                // Focus topbar search by triggering event or window alert
+                const searchBtn = document.querySelector('button[title="Search (⌘K)"]');
+                if (searchBtn) searchBtn.click();
+              }}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+              {queueHealth && (
+                <span title={`pending: ${queueHealth.pending ?? 0}`} style={{
+                  padding: '5px 12px', borderRadius: 'var(--radius-sm)', letterSpacing: 1,
+                  background: queueHealth.mode === 'async' ? 'rgba(5,150,105,0.08)' : 'rgba(217,119,6,0.08)',
+                  border: `1px solid ${queueHealth.mode === 'async' ? 'rgba(5,150,105,0.25)' : 'rgba(217,119,6,0.3)'}`,
+                  color: queueHealth.mode === 'async' ? 'var(--accent-green)' : 'var(--accent-amber)',
+                }}>
+                  {queueHealth.mode === 'async'
+                    ? `ASYNC · ${queueHealth.queued ?? 0} QUEUED`
+                    : 'SYNC FALLBACK'}
+                </span>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)', boxShadow: '0 0 8px rgba(74,93,79,0.5)', animation: 'pulse-live 2s ease-in-out infinite', display: 'inline-block' }}/>
+                <span style={{ color: 'var(--accent)', fontWeight: 600 }}>LIVE</span>
+              </div>
+              <span style={{ color: 'var(--text-muted)' }}>{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
             </div>
-            <span style={{ color: 'var(--text-muted)' }}>{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
           </div>
         </div>
 
-        {/* Alert Banner */}
-        <div style={{ marginTop: 16, padding: '12px 20px', borderRadius: 'var(--radius-md)', background: isCritical ? 'rgba(185,28,28,0.08)' : 'rgba(5,150,105,0.08)', border: `1px solid ${isCritical ? 'rgba(185,28,28,0.22)' : 'rgba(5,150,105,0.18)'}`, display: 'flex', alignItems: 'center', gap: 12, fontFamily: 'var(--font-body)', fontSize: 13, fontWeight: 500 }}>
-          <span style={{ fontSize: 16 }}>{isCritical ? '🚨' : '✅'}</span>
-          <span style={{ color: isCritical ? 'var(--accent-red)' : 'var(--accent-green)' }}>
-            {isCritical ? `CRITICAL ALERT — ${criticalCount} active high-severity events detected. Immediate investigation required.` : 'ALL SYSTEMS SECURE — No critical threats detected. Monitoring active.'}
-          </span>
+        {/* Dynamic Executive Summary Panel */}
+        <div style={{ marginTop: 20 }}>
+          <ExecutiveSummary
+            status={isCritical ? 'critical' : 'secure'}
+            message={isCritical ? 'Action required: active security risks identified.' : 'Everything looks healthy.'}
+            details={isCritical ? `SOC telemetry flagged ${criticalCount} active security incidents requiring immediate action.` : 'Perimeter monitoring active, zero active threat vectors detected.'}
+          />
         </div>
 
       {/* Threat Level Gauge replaced with Trust Score Ring */}
@@ -322,6 +341,17 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* ── Unified Security Timeline (Signature Component) ── */}
+      <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: '24px 20px', boxShadow: 'var(--shadow-sm)', marginBottom: 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', letterSpacing: 3, textTransform: 'uppercase', fontWeight: 600 }}>🪵 Unified Security Timeline</div>
+            <p style={{ margin: '4px 0 0 0', fontSize: 12, color: 'var(--text-muted)' }}>Chronological correlation of attack surface changes, EDR detections, active cases, and automatic SOAR responses.</p>
+          </div>
+        </div>
+        <UnifiedSecurityTimeline />
+      </div>
+
       {/* ── Global Threat Pulse (Signature Component) ── */}
       <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: '24px 20px', boxShadow: 'var(--shadow-sm)', marginBottom: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
@@ -410,7 +440,7 @@ export default function DashboardPage() {
 
         {/* Right: AI Prediction & System Health stacked */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <PredictionWidget />
+          <AiInsightCard stats={stats} incidents={incidents} navigate={navigate} />
 
           {/* System Health */}
           <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: 20, boxShadow: 'var(--shadow-sm)' }}>

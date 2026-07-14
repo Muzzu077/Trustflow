@@ -13,6 +13,8 @@ import {
   fetchAsmFindings, createAsmSchedule, fetchAsmSchedules, 
   deleteAsmSchedule, api, apiBase 
 } from '../api/client';
+import ExecutiveSummary from '../components/ExecutiveSummary';
+import QuickActionDock from '../components/QuickActionDock';
 
 const SEV_COLORS = {
   critical: '#ff4b4b',
@@ -505,25 +507,79 @@ export default function AttackSurfacePage() {
   return (
     <div className="page-enter page-container" style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 24 }}>
       
-      {/* Title Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      {/* ── Premium Hero Section ── */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: '1fr 280px',
+        gap: 32,
+        alignItems: 'flex-start',
+        borderBottom: '1px solid var(--border-dim)',
+        paddingBottom: 28,
+        marginBottom: 8
+      }} className="ed-fade">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700, margin: 0, fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
-            Attack Surface Management
+          <div className="ed-page-head-eyebrow">§ PERIMETER DEFENSE · ATTACK SURFACE</div>
+          <h1 className="ed-page-head-title" style={{ marginTop: 6, fontSize: '2.4rem', fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
+            Know your <em>public exposure.</em>
           </h1>
-          <p style={{ margin: '8px 0 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-            Continuous discovery, asset classification, and AI-driven security auditing of your perimeter networks.
+          <p className="ed-page-head-dek" style={{ fontSize: '0.88rem', lineHeight: 1.5, color: 'var(--text-secondary)', marginTop: 10, maxWidth: 680 }}>
+            Continuously monitor domains, subdomains, certificates, DNS structures, security headers, open ports, and surface level vulnerabilities. TrustFlow uncovers perimeter weaknesses before they are discovered by external adversaries.
           </p>
+          <div style={{ marginTop: 20 }}>
+            <QuickActionDock
+              onUploadClick={() => setActiveTab('reports')}
+              onSearchClick={() => {
+                const searchBtn = document.querySelector('button[title="Search (⌘K)"]');
+                if (searchBtn) searchBtn.click();
+              }}
+            />
+          </div>
         </div>
-        <button 
-          className="btn btn-ghost" 
-          onClick={fetchData} 
-          style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: 11 }}
-        >
-          <RefreshCw size={14} />
-          Sync Inventory
-        </button>
+
+        {/* Elegant stats cards panel */}
+        <div style={{
+          background: 'var(--bg-glass-heavy)',
+          border: '1px solid var(--border-light)',
+          borderRadius: 'var(--radius-lg)',
+          padding: '20px 24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+          boxShadow: 'var(--shadow-sm)'
+        }}>
+          <div>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem', letterSpacing: 2, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Security Grade</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
+              <span style={{ fontSize: '2.2rem', fontFamily: 'var(--font-display)', fontWeight: 700, color: 'var(--accent)' }}>
+                {securityGrade}
+              </span>
+              <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+                ({securityScore}/100)
+              </span>
+            </div>
+          </div>
+          <div style={{ borderTop: '1px solid var(--border-dim)', paddingTop: 12 }}>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem', letterSpacing: 2, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Last Monitored</span>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', marginTop: 4, fontWeight: 500 }}>
+              {latestCompletedScan ? `${new Date(latestCompletedScan.completed_at).toLocaleDateString()} (${new Date(latestCompletedScan.completed_at).toLocaleTimeString()})` : 'Never scanned'}
+            </div>
+          </div>
+          <button 
+            className="btn btn-primary" 
+            onClick={fetchData} 
+            style={{ width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, fontSize: 11, padding: '8px 16px' }}
+          >
+            <RefreshCw size={12} /> Sync Inventory
+          </button>
+        </div>
       </div>
+
+      {/* Executive Summary Panel */}
+      <ExecutiveSummary
+        status={findings.length > 0 ? (openVulnsCount.critical > 0 || openVulnsCount.high > 0 ? 'critical' : 'warning') : 'secure'}
+        message={findings.length > 0 ? `${findings.length} perimeter vulnerabilities require mitigation.` : 'Everything looks healthy.'}
+        details={findings.length > 0 ? `Detected ${openVulnsCount.critical} critical, ${openVulnsCount.high} high, and ${openVulnsCount.medium} medium vulnerabilities.` : 'All discovered domains are secure. Zero external attack vectors detected.'}
+      />
 
       {/* Global Feedback Banner */}
       {successMsg && (
