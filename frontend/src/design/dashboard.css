@@ -103,8 +103,7 @@
 
 .ed-sb-item {
   position: relative;
-  display: grid;
-  grid-template-columns: 22px 20px 1fr;
+  display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -112,10 +111,13 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  transition: background 0.2s var(--ed-ease);
+  transition: all 0.2s var(--ed-ease);
   text-align: left;
 }
-.ed-sb-item:hover { background: rgba(255,255,255,0.35); }
+.ed-sb-item:hover {
+  background: rgba(255, 255, 255, 0.35);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .ed-sb-item.active { background: rgba(74, 93, 79, 0.07); }
 .ed-sb-active-bar {
   position: absolute;
@@ -123,6 +125,7 @@
   width: 3px;
   background: var(--accent);
   border-radius: 0 2px 2px 0;
+  box-shadow: 0 0 8px var(--accent);
 }
 .ed-sb-num {
   font-family: var(--ed-mono);
@@ -401,5 +404,17 @@
 .ed-fade { animation: ed-fade-up 0.7s var(--ed-ease) both; }
 .ed-fade-1 { animation-delay: 0.05s; }
 .ed-fade-2 { animation-delay: 0.12s; }
+.ed-fade-3 { animation-delay: 0.19s; }
+.ed-fade-4 { animation-delay: 0.26s; }
+
+/* Collapsed Sidebar overrides */
+.collapsed-sidebar {
+  --sidebar-w: 68px !important;
+}
+
+.ed-sb-toggle-btn:hover {
+  background: var(--bg-hover) !important;
+  color: var(--accent) !important;
+}
 .ed-fade-3 { animation-delay: 0.19s; }
 .ed-fade-4 { animation-delay: 0.26s; }

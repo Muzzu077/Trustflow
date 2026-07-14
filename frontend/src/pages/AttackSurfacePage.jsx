@@ -458,10 +458,36 @@ export default function AttackSurfacePage() {
   // Loading indicator for full page syncs
   if (loading && scans.length === 0) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 16 }}>
-        <RefreshCw size={36} className="spinner" style={{ color: 'var(--accent)', animation: 'spin 2s linear infinite' }} />
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-          Syncing perimeter scans and discovered assets...
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24, padding: '20px 0 40px 0' }} className="ed-fade">
+        <div className="card skeleton-loading" style={{ height: 120, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+          <div className="skeleton-line" style={{ width: '40%', height: 16, margin: '24px 24px 12px' }} />
+          <div className="skeleton-line" style={{ width: '70%', height: 12, margin: '0 24px' }} />
+        </div>
+        <div className="grid-3">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="card skeleton-loading" style={{ height: 110, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+              <div className="skeleton-line" style={{ width: '50%', height: 10, margin: '18px 20px 14px' }} />
+              <div className="skeleton-line" style={{ width: '30%', height: 32, margin: '0 20px' }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 16 }}>
+          <div className="card skeleton-loading" style={{ height: 320, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+            <div className="skeleton-line" style={{ width: '60%', height: 14, margin: '20px' }} />
+            <div className="skeleton-line" style={{ width: '80%', height: 200, margin: '0 20px' }} />
+          </div>
+          <div className="card skeleton-loading" style={{ height: 320, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.25)' }}>
+            <div className="skeleton-line" style={{ width: '40%', height: 14, margin: '20px' }} />
+            {[1, 2, 3, 4].map(j => (
+              <div key={j} style={{ display: 'flex', gap: 16, margin: '0 20px 16px' }}>
+                <div className="skeleton-circle" style={{ width: 24, height: 24, borderRadius: 6 }} />
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="skeleton-line" style={{ width: '30%', height: 10 }} />
+                  <div className="skeleton-line" style={{ width: '80%', height: 8 }} />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -477,7 +503,7 @@ export default function AttackSurfacePage() {
   ];
 
   return (
-    <div className="page-container" style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 24 }}>
+    <div className="page-enter page-container" style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 24 }}>
       
       {/* Title Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

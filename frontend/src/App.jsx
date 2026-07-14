@@ -217,12 +217,95 @@ const topBarStyles = {
   },
 };
 
+import { Globe, Shield, Settings, Trash, AlertCircle, CheckCircle, Sparkles, Sliders } from 'lucide-react';
+import { fetchStats } from './api/client';
+
 function TopBar({ user, onLogout }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [securityScore, setSecurityScore] = useState(88);
+  const [securityGrade, setSecurityGrade] = useState('A-');
+
+  // Topbar Dropdowns
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [tenantOpen, setTenantOpen] = useState(false);
+  const [activeTenant, setActiveTenant] = useState('Acme Corp (Default)');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Refs for click outside
+  const profileRef = useRef();
+  const notifRef = useRef();
+  const tenantRef = useRef();
+
+  const mockNotifs = [
+    { id: 1, title: 'Critical Alert', text: 'Credential stuffing attempt blocked.', time: '2m ago', type: 'critical' },
+    { id: 2, title: 'ASM Scan Completed', text: 'Target example.com verified, 2 medium exposures.', time: '1h ago', type: 'info' },
+    { id: 3, title: 'SOAR Policy Active', text: 'Rate limit applied to IP 192.168.1.45.', time: '3h ago', type: 'success' },
+  ];
+
+  const tenants = [
+    'Acme Corp (Default)',
+    'Global Retail Corp',
+    'Beta Testing Sandbox'
+  ];
+
+  const commandItems = [
+    { label: 'Go to Command Deck', path: '/', cat: 'Navigation' },
+    { label: 'Go to Incidents List', path: '/incidents', cat: 'Navigation' },
+    { label: 'Go to Attack Surface Scan', path: '/attack-surface', cat: 'Navigation' },
+    { label: 'Go to Unified Timeline', path: '/timeline', cat: 'Navigation' },
+    { label: 'Go to Threat Intelligence', path: '/threat-intel', cat: 'Navigation' },
+    { label: 'Go to Security Copilot', path: '/copilot', cat: 'Navigation' },
+    { label: 'Trigger SOAR Block', action: () => alert('SOAR block action triggered.'), cat: 'Quick Actions' },
+    { label: 'Generate PDF Security Report', action: () => navigate('/attack-surface'), cat: 'Quick Actions' },
+  ];
+
+  // Fetch real security stats
+  useEffect(() => {
+    fetchStats()
+      .then(res => {
+        if (res && typeof res.avg_risk === 'number') {
+          const score = Math.max(10, 100 - Math.round(res.avg_risk));
+          setSecurityScore(score);
+          if (score >= 97) setSecurityGrade('A+');
+          else if (score >= 93) setSecurityGrade('A');
+          else if (score >= 88) setSecurityGrade('A-');
+          else if (score >= 82) setSecurityGrade('B+');
+          else if (score >= 75) setSecurityGrade('B');
+          else setSecurityGrade('C');
+        }
+      })
+      .catch(() => {});
+  }, [location.pathname]);
+
+  // Click outside handlers
+  useEffect(() => {
+    const clickHandler = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) setProfileOpen(false);
+      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+      if (tenantRef.current && !tenantRef.current.contains(e.target)) setTenantOpen(false);
+    };
+    document.addEventListener('mousedown', clickHandler);
+    return () => document.removeEventListener('mousedown', clickHandler);
+  }, []);
+
+  // Keyboard shortcut listener (⌘K / Ctrl+K)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault();
+        setSearchOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   const crumb = useMemo(() => {
     const exact = ROUTE_TITLES[location.pathname];
     if (exact) return exact;
-    // Prefix matches for /:id-style routes.
     const match = Object.keys(ROUTE_TITLES)
       .filter(k => k !== '/' && location.pathname.startsWith(k))
       .sort((a, b) => b.length - a.length)[0];
@@ -232,65 +315,407 @@ function TopBar({ user, onLogout }) {
   const name = user?.display_name || user?.email || 'Operator';
   const initials = name.split(/[\s@]+/).slice(0, 2).map(s => s[0]?.toUpperCase() || '').join('');
 
+  const filteredCommands = commandItems.filter(item =>
+    item.label.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
-    <div style={topBarStyles.bar} className="ed-topbar-wrapper">
-      {/* Left — breadcrumb */}
-      <div style={topBarStyles.left}>
-        <span style={topBarStyles.section} className="ed-mono">{crumb.section}</span>
-        <ChevronRight size={12} style={topBarStyles.sep} />
-        <span style={{ ...topBarStyles.title, fontFamily: 'var(--ed-serif)', fontSize: '1.05rem', fontWeight: 650 }}>{crumb.title}</span>
+    <div className="ed-topbar-wrapper" style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 24px', background: 'rgba(228, 228, 231, 0.55)', backdropFilter: 'blur(20px) saturate(180%)', borderBottom: '1px solid var(--border-dim)', marginBottom: 24 }}>
+      {/* Left — breadcrumb & tenant switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+        <div style={topBarStyles.left}>
+          <span style={{ fontFamily: 'var(--ed-mono)', fontSize: '0.62rem', letterSpacing: '0.2em', color: 'var(--text-faint)', textTransform: 'uppercase' }}>{crumb.section}</span>
+          <ChevronRight size={12} style={topBarStyles.sep} />
+          <span style={{ fontFamily: 'var(--ed-serif)', fontSize: '1.05rem', fontWeight: 650, color: 'var(--text-primary)' }}>{crumb.title}</span>
+        </div>
+
+        {/* Tenant Switcher */}
+        <div ref={tenantRef} style={{ position: 'relative' }}>
+          <button
+            onClick={() => setTenantOpen(!tenantOpen)}
+            style={{
+              padding: '4px 12px',
+              borderRadius: 100,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-mid)',
+              fontSize: '0.72rem',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6
+            }}
+          >
+            <Globe size={11} /> {activeTenant} ▾
+          </button>
+          {tenantOpen && (
+            <div style={{
+              position: 'absolute',
+              top: '110%',
+              left: 0,
+              width: 200,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-mid)',
+              borderRadius: 'var(--radius-md)',
+              boxShadow: 'var(--shadow-md)',
+              zIndex: 1000,
+              padding: 6,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4
+            }}>
+              {tenants.map(t => (
+                <button
+                  key={t}
+                  onClick={() => {
+                    setActiveTenant(t);
+                    setTenantOpen(false);
+                  }}
+                  style={{
+                    padding: '8px 10px',
+                    textAlign: 'left',
+                    background: activeTenant === t ? 'rgba(74,93,79,0.06)' : 'transparent',
+                    border: 'none',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.78rem',
+                    color: activeTenant === t ? 'var(--accent)' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    fontWeight: activeTenant === t ? 600 : 500
+                  }}
+                  onMouseEnter={e => { if (activeTenant !== t) e.currentTarget.style.background = 'var(--bg-hover)'; }}
+                  onMouseLeave={e => { if (activeTenant !== t) e.currentTarget.style.background = 'transparent'; }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Center - Current Security Status indicator */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(74,93,79,0.06)', padding: '4px 12px', borderRadius: 100, border: '1px solid var(--border-accent)' }}>
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green, #059669)', display: 'inline-block' }} />
-        <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-secondary)' }}>
-          SECURE · 88 (A-)
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(74,93,79,0.06)', padding: '6px 14px', borderRadius: 100, border: '1px solid var(--border-dim)' }}>
+        <span style={{ width: 6, height: 6, borderRadius: '50%', background: securityScore >= 80 ? 'var(--accent-green, #059669)' : 'var(--accent-amber, #D97706)', display: 'inline-block' }} />
+        <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.08em' }}>
+          SECURITY SCORE: {securityScore} ({securityGrade})
         </span>
       </div>
 
-      {/* Right — search, notifications, user, logout */}
-      <div style={topBarStyles.right}>
-        <button style={topBarStyles.searchBtn} title="Search (⌘K)">
+      {/* Right — search, notifications, user profile */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <button style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '6px 12px',
+          background: 'var(--bg-elevated)',
+          border: '1px solid var(--border-mid)',
+          borderRadius: 6,
+          fontSize: '0.78rem',
+          color: 'var(--text-muted)',
+          cursor: 'pointer'
+        }} onClick={() => setSearchOpen(true)} title="Search (⌘K)">
           <Search size={13} />
           Search
-          <kbd style={topBarStyles.kbd}>⌘K</kbd>
+          <kbd style={{
+            fontSize: '0.62rem',
+            padding: '2px 4px',
+            background: 'var(--bg-hover)',
+            border: '1px solid var(--border-mid)',
+            borderRadius: 4,
+            marginLeft: 6
+          }}>⌘K</kbd>
         </button>
 
-        <button
-          style={topBarStyles.iconBtn}
-          title="Notifications"
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover, #1C2333)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
-        >
-          <Bell size={16} />
-          <span style={topBarStyles.notifDot} />
-        </button>
-
-        <div style={topBarStyles.divider} />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{
-            ...topBarStyles.avatar,
-            width: 30, height: 30, borderRadius: 6,
-            background: 'var(--accent)', color: 'var(--bg-base)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: '0.75rem', fontWeight: 650
-          }}>{initials}</div>
-          <span style={topBarStyles.userName}>{name}</span>
-          {user?.role === 'admin' && <span style={topBarStyles.adminBadge}>ADMIN</span>}
+        {/* Global Notifications Panel */}
+        <div ref={notifRef} style={{ position: 'relative' }}>
+          <button
+            onClick={() => setNotifOpen(!notifOpen)}
+            style={{
+              padding: 6,
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--text-secondary)',
+              position: 'relative'
+            }}
+            title="Notifications"
+          >
+            <Bell size={16} />
+            <span style={{
+              position: 'absolute',
+              top: 2, right: 2,
+              width: 6, height: 6,
+              borderRadius: '50%',
+              background: 'var(--accent-red, #B91C1C)'
+            }} />
+          </button>
+          {notifOpen && (
+            <div style={{
+              position: 'absolute',
+              top: '120%',
+              right: 0,
+              width: 320,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-mid)',
+              borderRadius: 'var(--radius-md)',
+              boxShadow: 'var(--shadow-md)',
+              zIndex: 1000,
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-dim)', paddingBottom: 6 }}>
+                <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>NOTIFICATIONS</span>
+                <span style={{ fontSize: '0.65rem', color: 'var(--accent)', cursor: 'pointer' }} onClick={() => setNotifOpen(false)}>Mark read</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {mockNotifs.map(n => (
+                  <div key={n.id} style={{
+                    padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-glass)',
+                    border: '1px solid var(--border-dim)',
+                    fontSize: '0.78rem'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {n.type === 'critical' ? '🚨' : n.type === 'success' ? '✅' : 'ℹ️'} {n.title}
+                      </span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.68rem', fontWeight: 400 }}>{n.time}</span>
+                    </div>
+                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem', marginTop: 2 }}>{n.text}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        <button
-          style={topBarStyles.logoutBtn}
-          onClick={onLogout}
-          title="Log out"
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover, #1C2333)'; e.currentTarget.style.color = '#f85149'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-muted, #6E7681)'; }}
-        >
-          <LogOut size={16} />
-        </button>
+        <div style={{ width: 1, height: 16, background: 'var(--border-dim)' }} />
+
+        {/* Profile Dropdown */}
+        <div ref={profileRef} style={{ position: 'relative' }}>
+          <button
+            onClick={() => setProfileOpen(!profileOpen)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '4px 8px',
+              borderRadius: 6
+            }}
+            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
+            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+          >
+            <div style={{
+              width: 28, height: 28, borderRadius: 6,
+              background: 'var(--accent)', color: 'var(--bg-base)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: '0.75rem', fontWeight: 650
+            }}>{initials}</div>
+            <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', fontWeight: 500 }}>{name}</span>
+          </button>
+          {profileOpen && (
+            <div style={{
+              position: 'absolute',
+              top: '120%',
+              right: 0,
+              width: 200,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-mid)',
+              borderRadius: 'var(--radius-md)',
+              boxShadow: 'var(--shadow-md)',
+              zIndex: 1000,
+              padding: 8,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4
+            }}>
+              <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-dim)' }}>
+                <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)' }}>{name}</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>ROLE: {user?.role?.toUpperCase()}</div>
+              </div>
+              <button
+                onClick={() => { setProfileOpen(false); navigate('/notifications'); }}
+                style={{
+                  padding: '8px 10px',
+                  textAlign: 'left',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: 'var(--radius-sm)',
+                  fontSize: '0.78rem',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+              >
+                <Settings size={12} /> Settings
+              </button>
+              {user?.role === 'admin' && (
+                <button
+                  onClick={() => { setProfileOpen(false); navigate('/admin/users'); }}
+                  style={{
+                    padding: '8px 10px',
+                    textAlign: 'left',
+                    background: 'transparent',
+                    border: 'none',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.78rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8
+                  }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                >
+                  <Users size={12} /> Team Members
+                </button>
+              )}
+              <div style={{ height: 1, background: 'var(--border-dim)', margin: '4px 0' }} />
+              <button
+                onClick={() => {
+                  setProfileOpen(false);
+                  onLogout();
+                }}
+                style={{
+                  padding: '8px 10px',
+                  textAlign: 'left',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: 'var(--radius-sm)',
+                  fontSize: '0.78rem',
+                  color: 'var(--accent-red, #B91C1C)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontWeight: 600
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = 'rgba(185,28,28,0.06)'}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+              >
+                <LogOut size={12} /> Log Out
+              </button>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Global Command Palette / Search Dialog */}
+      {searchOpen && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(20, 17, 15, 0.45)',
+          backdropFilter: 'blur(8px)',
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          paddingTop: 120,
+          zIndex: 99999
+        }} onClick={() => setSearchOpen(false)}>
+          <div style={{
+            width: 550,
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border-mid)',
+            borderRadius: 'var(--radius-lg)',
+            boxShadow: 'var(--shadow-xl)',
+            overflow: 'hidden'
+          }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border-mid)' }}>
+              <Search size={16} style={{ color: 'var(--text-muted)', marginRight: 10 }} />
+              <input
+                type="text"
+                placeholder="Search commands, tools, settings (Esc to exit)..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                style={{
+                  flex: 1,
+                  background: 'transparent',
+                  border: 'none',
+                  fontSize: '0.9rem',
+                  color: 'var(--text-primary)',
+                  outline: 'none'
+                }}
+                autoFocus
+              />
+              <button
+                onClick={() => setSearchOpen(false)}
+                style={{
+                  background: 'var(--bg-hover)',
+                  border: '1px solid var(--border-mid)',
+                  borderRadius: 4,
+                  fontSize: '0.62rem',
+                  padding: '2px 6px',
+                  color: 'var(--text-muted)'
+                }}
+              >
+                ESC
+              </button>
+            </div>
+
+            <div style={{ maxHeight: 300, overflowY: 'auto', padding: 8 }}>
+              {filteredCommands.length === 0 ? (
+                <div style={{ padding: '24px 16px', textAlign: 'center', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                  No matching commands found.
+                </div>
+              ) : (
+                filteredCommands.map((item, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => {
+                      setSearchOpen(false);
+                      if (item.path) navigate(item.path);
+                      if (item.action) item.action();
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: 'transparent',
+                      border: 'none',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.background = 'rgba(74,93,79,0.06)';
+                      e.currentTarget.style.boxShadow = 'inset 2px 0 0 var(--accent)';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.background = 'transparent';
+                      e.currentTarget.style.boxShadow = 'none';
+                    }}
+                  >
+                    <span style={{ fontSize: '0.86rem', fontWeight: 500, color: 'var(--text-primary)' }}>{item.label}</span>
+                    <span style={{
+                      fontSize: '0.62rem',
+                      fontFamily: 'var(--font-mono)',
+                      background: 'var(--border-dim)',
+                      padding: '2px 6px',
+                      borderRadius: 4,
+                      color: 'var(--text-muted)'
+                    }}>{item.cat}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -367,6 +792,17 @@ function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    localStorage.getItem('tf_sidebar_collapsed') === 'true'
+  );
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed(prev => {
+      const next = !prev;
+      localStorage.setItem('tf_sidebar_collapsed', String(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     const tokens = localStorage.getItem('tp_tokens');
@@ -450,9 +886,9 @@ function App() {
           </Routes>
         </Suspense>
       ) : (
-        <div className="app-layout">
+        <div className={`app-layout ${sidebarCollapsed ? 'collapsed-sidebar' : ''}`}>
         <UserRefresher onUser={setUser} />
-        <Sidebar role={user?.role} />
+        <Sidebar role={user?.role} isCollapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
         <main className="main-content">
           <TopBar user={user} onLogout={handleLogout} />
 

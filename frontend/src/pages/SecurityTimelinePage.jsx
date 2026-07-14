@@ -131,7 +131,7 @@ export default function SecurityTimelinePage() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, padding: '10px 0 40px 0' }}>
+    <div className="page-enter" style={{ display: 'flex', flexDirection: 'column', gap: 24, padding: '10px 0 40px 0' }}>
       
       {/* Overview Cards */}
       <div className="grid-3">

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchIncidents, submitFeedback } from '../api/client';
 import { formatDateTime, getSeverity } from '../utils/helpers';
-import { RiskBadge, AttackTypeBadge, StatusBadge } from '../components/Badges';
+import { RiskBadge, AttackTypeBadge, StatusBadge, RiskBar } from '../components/Badges';
 
 const STATUS_OPTS = ['ALL', 'OPEN', 'INVESTIGATING', 'RESOLVED', 'FALSE_POSITIVE'];
 
@@ -30,19 +30,6 @@ function getMitre(attackType) {
   if (!attackType) return null;
   const key = attackType.toLowerCase().replace(/ /g, '_');
   return MITRE_QUICK[key] || null;
-}
-
-function RiskBar({ score }) {
-  const pct = Math.min(100, Math.max(0, score || 0));
-  const color = pct >= 80 ? 'var(--accent-red)' : pct >= 60 ? 'var(--accent-amber)' : pct >= 40 ? 'var(--accent-amber)' : 'var(--accent)';
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <div style={{ flex: 1, height: 4, background: 'var(--border-dim)', borderRadius: 2, overflow: 'hidden' }}>
-        <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: 2, transition: 'width 0.6s ease' }} />
-      </div>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color, minWidth: 28 }}>{Math.round(pct)}</span>
-    </div>
-  );
 }
 
 function MitreTag({ attackType }) {
@@ -103,7 +90,7 @@ function FeedbackButtons({ inc, feedback, onFeedback }) {
   );
 }
 
-function IncidentCard({ inc, onClick, feedback, onFeedback }) {
+function IncidentCard({ inc, onClick, feedback, onFeedback, selected, onToggleSelect }) {
   const sev = getSeverity(inc.risk_score);
   const accentColor = sev === 'critical' ? 'var(--accent-red)' : sev === 'high' ? 'var(--accent-amber)' : sev === 'medium' ? 'var(--accent-amber)' : 'var(--accent)';
   const accentRaw = sev === 'critical' ? '#B91C1C' : sev === 'high' ? '#D97706' : sev === 'medium' ? '#D97706' : '#4A5D4F';
@@ -115,9 +102,9 @@ function IncidentCard({ inc, onClick, feedback, onFeedback }) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
-        background: hovered ? 'var(--bg-glass-heavy)' : 'var(--bg-card)',
+        background: selected ? 'rgba(74,93,79,0.06)' : (hovered ? 'var(--bg-glass-heavy)' : 'var(--bg-card)'),
         backdropFilter: 'blur(16px)',
-        border: `1px solid ${hovered ? 'var(--border-bright)' : 'var(--border-light)'}`,
+        border: `1px solid ${selected ? 'var(--accent)' : (hovered ? 'var(--border-bright)' : 'var(--border-light)')}`,
         borderRadius: 'var(--radius-lg)',
         padding: '16px 20px',
         cursor: 'pointer',
@@ -133,7 +120,14 @@ function IncidentCard({ inc, onClick, feedback, onFeedback }) {
 
       {/* Header row */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <input
+            type="checkbox"
+            checked={selected}
+            onClick={e => e.stopPropagation()}
+            onChange={onToggleSelect}
+            style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+          />
           <span style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: accentColor }}>
             INC-{String(inc.id).padStart(4, '0')}
           </span>
@@ -178,6 +172,7 @@ export default function IncidentsPage() {
   const [view, setView] = useState('grid');
   const [sortBy, setSortBy] = useState('risk'); // risk | time
   const [feedback, setFeedback] = useState({});
+  const [selectedIds, setSelectedIds] = useState([]);
   const navigate = useNavigate();
 
   const handleFeedback = async (incidentId, label) => {
@@ -187,6 +182,21 @@ export default function IncidentsPage() {
       setFeedback(f => ({ ...f, [incidentId]: label }));
     } catch {
       setFeedback(f => ({ ...f, [incidentId]: 'error' }));
+    }
+  };
+
+  const handleBatchStatus = async (label) => {
+    if (!selectedIds.length) return;
+    try {
+      await Promise.all(selectedIds.map(id => submitFeedback(id, label)));
+      setSelectedIds([]);
+      // Refresh list
+      const status = filter === 'ALL' ? null : filter;
+      const data = await fetchIncidents(status);
+      setIncidents(data.data || []);
+      alert(`✅ Bulk action completed: ${label.replace('_', ' ').toUpperCase()}`);
+    } catch {
+      alert('❌ Failed to run bulk action');
     }
   };
 
@@ -295,56 +305,166 @@ export default function IncidentsPage() {
       </div>
 
       {loading ? (
-        <div className="loading"><div className="spinner" /><div className="loading-text">Loading incidents...</div></div>
-      ) : filtered.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px 0', fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--text-muted)' }}>
-          <div style={{ fontSize: 32, marginBottom: 12, opacity: 0.4 }}>◎</div>
-          NO INCIDENTS MATCH YOUR FILTER
-        </div>
-      ) : view === 'grid' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
-          {filtered.map(inc => (
-            <IncidentCard key={inc.id} inc={inc} onClick={() => navigate(`/incidents/${inc.id}`)}
-              feedback={feedback} onFeedback={handleFeedback} />
-          ))}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} className="ed-fade">
+          {view === 'grid' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
+              {[1, 2, 3, 4, 5, 6].map(i => (
+                <div key={i} className="card skeleton-loading" style={{ height: 160, borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.2)' }}>
+                  <div className="skeleton-line" style={{ width: '45%', height: 12, margin: '16px 20px' }} />
+                  <div className="skeleton-line" style={{ width: '75%', height: 10, margin: '0 20px 12px' }} />
+                  <div className="skeleton-line" style={{ width: '90%', height: 8, margin: '0 20px 16px' }} />
+                  <div className="skeleton-line" style={{ width: '30%', height: 24, margin: '0 20px' }} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="card skeleton-loading" style={{ height: 320, borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-mid)', background: 'rgba(255,255,255,0.2)', padding: 20 }}>
+              <div className="skeleton-line" style={{ width: '30%', height: 14, marginBottom: 20 }} />
+              {[1, 2, 3, 4, 5].map(j => (
+                <div key={j} style={{ display: 'flex', gap: 16, marginBottom: 16 }}>
+                  <div className="skeleton-line" style={{ width: '10%', height: 12 }} />
+                  <div className="skeleton-line" style={{ width: '25%', height: 12 }} />
+                  <div className="skeleton-line" style={{ width: '40%', height: 12 }} />
+                  <div className="skeleton-line" style={{ width: '15%', height: 12 }} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
-        <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)' }}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                {['ID','Time','User','Action','Attack Type','MITRE','Risk','Status','Feedback'].map(h => <th key={h}>{h}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(inc => {
-                const mitre = getMitre(inc.attack_type);
-                return (
-                  <tr key={inc.id} onClick={() => navigate(`/incidents/${inc.id}`)} style={{ cursor: 'pointer' }}>
-                    <td style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>INC-{String(inc.id).padStart(4,'0')}</td>
-                    <td style={{ color: 'var(--text-faint)', fontSize: 11 }}>{formatDateTime(inc.timestamp)}</td>
-                    <td style={{ color: 'var(--text-primary)' }}>{inc.user}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: 11, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inc.action}</td>
-                    <td><AttackTypeBadge type={inc.attack_type} /></td>
-                    <td>
-                      {mitre && mitre.id !== '—' ? (
-                        <div>
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-secondary)' }}>{mitre.id}</span>
-                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--text-faint)' }}>{mitre.tactic}</div>
-                        </div>
-                      ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}
-                    </td>
-                    <td style={{ minWidth: 120 }}><RiskBar score={inc.risk_score} /></td>
-                    <td><StatusBadge status={inc.status} /></td>
-                    <td onClick={e => e.stopPropagation()}>
-                      <FeedbackButtons inc={inc} feedback={feedback} onFeedback={handleFeedback} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {/* Bulk Triage Actions Bar */}
+          {selectedIds.length > 0 && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '12px 18px',
+              background: 'rgba(194, 65, 12, 0.07)',
+              border: '1px solid rgba(194, 65, 12, 0.25)',
+              borderRadius: 'var(--radius-md)',
+              marginBottom: 16,
+              className: 'ed-fade'
+            }}>
+              <span style={{ fontSize: '0.86rem', color: 'var(--text-primary)', fontWeight: 600 }}>
+                Selected {selectedIds.length} incident{selectedIds.length !== 1 ? 's' : ''} for bulk actions:
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => handleBatchStatus('false_positive')}
+                  style={{ fontSize: 11, padding: '6px 14px', borderColor: 'rgba(217,119,6,0.3)', color: 'var(--accent-amber)' }}
+                >
+                  Mark False Positive
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => handleBatchStatus('confirmed_threat')}
+                  style={{ fontSize: 11, padding: '6px 14px' }}
+                >
+                  Confirm Threat
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setSelectedIds([])}
+                  style={{ fontSize: 11, padding: '6px 14px', color: 'var(--text-muted)' }}
+                >
+                  Clear Selection
+                </button>
+              </div>
+            </div>
+          )}
+
+          {filtered.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '80px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <div style={{ fontSize: 48, opacity: 0.35 }}>🛡️</div>
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', color: 'var(--text-primary)', fontWeight: 600 }}>NO INCIDENTS MATCH FILTER</span>
+              <span style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-muted)' }}>Try adjusting your search query, or select another status indicator filter pill.</span>
+              <button className="btn btn-primary" style={{ marginTop: 8 }} onClick={() => { setSearch(''); setFilter('ALL'); }}>Reset Filters</button>
+            </div>
+          ) : view === 'grid' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
+              {filtered.map(inc => (
+                <IncidentCard
+                  key={inc.id}
+                  inc={inc}
+                  onClick={() => navigate(`/incidents/${inc.id}`)}
+                  feedback={feedback}
+                  onFeedback={handleFeedback}
+                  selected={selectedIds.includes(inc.id)}
+                  onToggleSelect={() => {
+                    setSelectedIds(prev =>
+                      prev.includes(inc.id) ? prev.filter(id => id !== inc.id) : [...prev, inc.id]
+                    );
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)' }}>
+              <div style={{ maxHeight: 600, overflowY: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 40, paddingLeft: 16 }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.length === filtered.length}
+                          onChange={(e) => {
+                            if (e.target.checked) setSelectedIds(filtered.map(i => i.id));
+                            else setSelectedIds([]);
+                          }}
+                          style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+                        />
+                      </th>
+                      {['ID','Time','User','Action','Attack Type','MITRE','Risk','Status','Feedback'].map(h => <th key={h}>{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map(inc => {
+                      const mitre = getMitre(inc.attack_type);
+                      const isSelected = selectedIds.includes(inc.id);
+                      return (
+                        <tr key={inc.id} onClick={() => navigate(`/incidents/${inc.id}`)} style={{ cursor: 'pointer', background: isSelected ? 'rgba(74,93,79,0.04)' : 'transparent' }}>
+                          <td style={{ paddingLeft: 16 }} onClick={e => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {
+                                setSelectedIds(prev =>
+                                  prev.includes(inc.id) ? prev.filter(id => id !== inc.id) : [...prev, inc.id]
+                                );
+                              }}
+                              style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+                            />
+                          </td>
+                          <td style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>INC-{String(inc.id).padStart(4,'0')}</td>
+                          <td style={{ color: 'var(--text-faint)', fontSize: 11 }}>{formatDateTime(inc.timestamp)}</td>
+                          <td style={{ color: 'var(--text-primary)' }}>{inc.user}</td>
+                          <td style={{ color: 'var(--text-muted)', fontSize: 11, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inc.action}</td>
+                          <td><AttackTypeBadge type={inc.attack_type} /></td>
+                          <td>
+                            {mitre && mitre.id !== '—' ? (
+                              <div>
+                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-secondary)' }}>{mitre.id}</span>
+                                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--text-faint)' }}>{mitre.tactic}</div>
+                              </div>
+                            ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}
+                          </td>
+                          <td style={{ minWidth: 120 }}><RiskBar score={inc.risk_score} /></td>
+                          <td><StatusBadge status={inc.status} /></td>
+                          <td onClick={e => e.stopPropagation()}>
+                            <FeedbackButtons inc={inc} feedback={feedback} onFeedback={handleFeedback} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
