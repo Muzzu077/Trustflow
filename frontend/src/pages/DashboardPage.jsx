@@ -81,6 +81,7 @@ export default function DashboardPage() {
   const [queueHealth, setQueueHealth] = useState(null);
   const [selectedCountryFilter, setSelectedCountryFilter] = useState(null);
   const navigate = useNavigate();
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     const poll = () => fetchQueueStatus().then(setQueueHealth).catch(() => setQueueHealth(null));
@@ -172,7 +173,6 @@ export default function DashboardPage() {
   const recentCritical = filteredIncidents.filter(i => i.status === 'OPEN').slice(0, 5);
 
   const securityScore = Math.max(10, 100 - Math.round(stats.avg_risk || 0));
-  const fileInputRef = useRef(null);
 
   const handleFileUpload = async (e) => {
     if (!e.target.files?.length) return;
