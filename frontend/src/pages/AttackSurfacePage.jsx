@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid 
 } from 'recharts';
@@ -32,6 +33,7 @@ const SCAN_STAGES = [
 ];
 
 export default function AttackSurfacePage() {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
   const [scans, setScans] = useState([]);
   const [assets, setAssets] = useState([]);
