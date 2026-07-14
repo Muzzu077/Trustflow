@@ -31,6 +31,16 @@ REPAIR_STATEMENTS = [
     # RBAC role column, if a very old schema is missing it
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR DEFAULT 'user'",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true",
+    # Tenant ID support on tables
+    "ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE cases ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE case_comments ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS tenant_id INTEGER",
+    "ALTER TABLE api_settings ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE soar_playbooks ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE soar_action_logs ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE mitre_mappings ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
 ]
 
 
