@@ -1,17 +1,16 @@
 import { useState } from 'react';
 import { apiBase } from '../api/client';
+import { Code, Copy, Check, Terminal, Shield, ArrowRight } from 'lucide-react';
 
 const TABS = [
-  { id: 'nodejs', label: 'NODE.JS' },
-  { id: 'python', label: 'PYTHON' },
-  { id: 'rest', label: 'REST API' },
+  { id: 'nodejs', label: 'Node.js', icon: '⚡' },
+  { id: 'python', label: 'Python', icon: '🐍' },
+  { id: 'rest', label: 'REST API', icon: '🌐' },
 ];
 
-// The ingest endpoint the customer's SDK must POST to. Falls back to the
-// dashboard origin so this page works in local dev too.
 const INGEST_ORIGIN =
   apiBase ||
-  (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}` : 'http://localhost:8000');
+  (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}` : 'http://localhost:3000');
 
 const buildTabContent = (origin) => ({
   nodejs: {
@@ -19,12 +18,14 @@ const buildTabContent = (origin) => ({
     sections: [
       {
         heading: '01 // INSTALLATION',
+        description: 'Install the official TrustFlow Node.js SDK via npm or yarn.',
         code: 'npm install trustflow-sdk',
       },
       {
         heading: '02 // INITIALIZE CLIENT',
-        description: 'The endpoint is required — without it the SDK will POST to localhost and your events will never reach this dashboard.',
+        description: 'The endpoint is required — without it the SDK will POST to localhost and your events will not reach this dashboard.',
         code: `const { TrustFlow } = require('trustflow-sdk');
+
 const tp = new TrustFlow({
   apiKey: process.env.TRUSTFLOW_API_KEY,
   endpoint: '${origin}',
@@ -32,8 +33,9 @@ const tp = new TrustFlow({
       },
       {
         heading: '03 // EXPRESS MIDDLEWARE',
-        description: 'Automatically analyze all incoming requests for threats.',
+        description: 'Automatically analyze all incoming requests for active security threats.',
         code: `const { trustFlowMiddleware } = require('trustflow-sdk/express');
+
 app.use(trustFlowMiddleware({
   apiKey: process.env.TRUSTFLOW_API_KEY,
   endpoint: '${origin}',
@@ -46,20 +48,25 @@ app.use(trustFlowMiddleware({
     sections: [
       {
         heading: '01 // INSTALLATION',
+        description: 'Install the TrustFlow Python client using pip.',
         code: 'pip install trustflow-sdk',
       },
       {
         heading: '02 // INITIALIZE CLIENT',
-        code: `from trustflow import TrustFlow
+        description: 'Configure your credentials and target ingest endpoint.',
+        code: `import os
+from trustflow import TrustFlow
+
 tp = TrustFlow(
     api_key=os.environ['TRUSTFLOW_API_KEY'],
     endpoint='${origin}',
 )`,
       },
       {
-        heading: '03 // FLASK MIDDLEWARE',
-        description: 'Wrap your WSGI application to monitor all requests.',
+        heading: '03 // FLASK / FASTAPI MIDDLEWARE',
+        description: 'Wrap your WSGI/ASGI application to monitor all telemetry in real-time.',
         code: `from trustflow.middleware import TrustFlowMiddleware
+
 app.wsgi_app = TrustFlowMiddleware(
     app.wsgi_app,
     api_key=os.environ['TRUSTFLOW_API_KEY'],
@@ -69,34 +76,38 @@ app.wsgi_app = TrustFlowMiddleware(
     ],
   },
   rest: {
-    title: 'REST API Integration',
+    title: 'REST API Direct Ingestion',
     sections: [
       {
         heading: '01 // ENDPOINT',
+        description: 'Send JSON event payloads directly to the ingestion API endpoint.',
         code: `POST ${origin}/api/v1/ingest`,
       },
       {
-        heading: '02 // HEADERS',
+        heading: '02 // HTTP HEADERS',
+        description: 'Include your authentication key and JSON content header.',
         code: `X-API-Key: tf_live_your_key_here
 Content-Type: application/json`,
       },
       {
-        heading: '03 // REQUEST BODY',
-        description: 'Send an array of events for threat analysis.',
+        heading: '03 // REQUEST BODY FORMAT',
+        description: 'Send an array of log events for automated ML & heuristic threat analysis.',
         code: `{
-  "events": [{
-    "timestamp": "2024-01-15T10:30:00Z",
-    "user": "john@example.com",
-    "ip": "192.168.1.100",
-    "action": "login",
-    "status": "success",
-    "resource": "/api/auth"
-  }]
+  "events": [
+    {
+      "timestamp": "2026-07-20T10:30:00Z",
+      "user": "analyst@example.com",
+      "ip": "192.168.1.100",
+      "action": "login",
+      "status": "success",
+      "resource": "/api/auth"
+    }
+  ]
 }`,
       },
       {
-        heading: '04 // CURL TEST',
-        description: 'Verify your API key + endpoint in one shot.',
+        heading: '04 // CURL TEST COMMAND',
+        description: 'Verify your API key and network connectivity with a one-shot terminal command.',
         code: `curl -X POST '${origin}/api/v1/ingest' \\
   -H 'X-API-Key: tf_live_your_key_here' \\
   -H 'Content-Type: application/json' \\
@@ -124,21 +135,16 @@ function CodeBlock({ code }) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Simple keyword highlighting
   const KEYWORDS = [
     'const', 'require', 'import', 'from', 'new', 'process', 'os',
     'POST', 'GET', 'PUT', 'DELETE', 'PATCH',
-    'pip', 'npm', 'install',
-    'app', 'use',
+    'pip', 'npm', 'install', 'app', 'use', 'def', 'class', 'return'
   ];
 
   const STRING_RE = /('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g;
   const COMMENT_RE = /(\/\/.*$|#.*$)/gm;
 
   const highlightLine = (line) => {
-    const parts = [];
-
-    // Find comments first
     const commentMatch = line.match(COMMENT_RE);
     let mainPart = line;
     let commentPart = null;
@@ -148,34 +154,33 @@ function CodeBlock({ code }) {
       commentPart = commentMatch[0];
     }
 
-    // Process main part: highlight strings first, then keywords
     const segments = mainPart.split(STRING_RE);
+    const parts = [];
+
     segments.forEach((seg, i) => {
       if (seg.match(STRING_RE)) {
-        // String literal
-        parts.push(<span key={`s${i}`} style={{ color: '#e6a817' }}>{seg}</span>);
+        parts.push(<span key={`s${i}`} style={{ color: '#F59E0B' }}>{seg}</span>);
       } else {
-        // Highlight keywords within this segment
         const wordRe = new RegExp(`\\b(${KEYWORDS.join('|')})\\b`, 'g');
         let wLast = 0;
         let match;
         const subParts = [];
         while ((match = wordRe.exec(seg)) !== null) {
           if (match.index > wLast) {
-            subParts.push(<span key={`w${i}-${wLast}`}>{seg.slice(wLast, match.index)}</span>);
+            subParts.push(<span key={`w${i}-${wLast}`} style={{ color: '#EDE7DC' }}>{seg.slice(wLast, match.index)}</span>);
           }
-          subParts.push(<span key={`w${i}-${match.index}`} style={{ color: '#ffffff' }}>{match[0]}</span>);
+          subParts.push(<span key={`w${i}-${match.index}`} style={{ color: '#60A5FA', fontWeight: 600 }}>{match[0]}</span>);
           wLast = match.index + match[0].length;
         }
         if (wLast < seg.length) {
-          subParts.push(<span key={`w${i}-end`}>{seg.slice(wLast)}</span>);
+          subParts.push(<span key={`w${i}-end`} style={{ color: '#EDE7DC' }}>{seg.slice(wLast)}</span>);
         }
         parts.push(...subParts);
       }
     });
 
     if (commentPart) {
-      parts.push(<span key="comment" style={{ color: '#555555' }}>{commentPart}</span>);
+      parts.push(<span key="comment" style={{ color: '#78716C', fontStyle: 'italic' }}>{commentPart}</span>);
     }
 
     return parts;
@@ -184,28 +189,52 @@ function CodeBlock({ code }) {
   const lines = code.split('\n');
 
   return (
-    <div style={{ position: 'relative', marginBottom: 16 }}>
-      <pre style={{
-        fontFamily: 'IBM Plex Mono, monospace', fontSize: 12, lineHeight: 1.8,
-        color: '#c8dce6', background: '#060e14',
-        border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8,
-        padding: '16px 20px', margin: 0, overflowX: 'auto',
-        whiteSpace: 'pre',
+    <div style={{ position: 'relative', marginBottom: 20 }}>
+      <div style={{
+        background: '#14110F',
+        border: '1px solid rgba(20, 17, 15, 0.25)',
+        borderRadius: 'var(--radius-md)',
+        boxShadow: 'var(--shadow-md)',
+        overflow: 'hidden'
       }}>
-        {lines.map((line, i) => (
-          <div key={i}>{highlightLine(line)}</div>
-        ))}
-      </pre>
-      <button onClick={handleCopy} style={{
-        position: 'absolute', top: 10, right: 10,
-        fontFamily: 'IBM Plex Mono, monospace', fontSize: 10,
-        padding: '5px 12px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.2)',
-        cursor: 'pointer', background: copied ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.06)',
-        color: copied ? '#ffffff' : '#a0a0a0',
-        letterSpacing: '0.08em', textTransform: 'uppercase', transition: 'all 0.2s',
-      }}>
-        {copied ? 'COPIED' : 'COPY'}
-      </button>
+        {/* Terminal Header */}
+        <div style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+          padding: '8px 16px', background: 'rgba(255, 255, 255, 0.05)',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.08)'
+        }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#EF4444' }} />
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#F59E0B' }} />
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} />
+          </div>
+          <button onClick={handleCopy} style={{
+            fontFamily: 'var(--font-mono)', fontSize: '0.68rem',
+            padding: '4px 10px', borderRadius: 'var(--radius-sm)',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+            cursor: 'pointer',
+            background: copied ? 'var(--accent-green)' : 'rgba(255, 255, 255, 0.1)',
+            color: '#FFFFFF',
+            letterSpacing: '0.08em', textTransform: 'uppercase',
+            display: 'flex', alignItems: 'center', gap: 6,
+            transition: 'all 0.2s ease'
+          }}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+
+        {/* Code Content */}
+        <pre style={{
+          fontFamily: 'var(--font-mono)', fontSize: '0.82rem', lineHeight: 1.7,
+          color: '#EDE7DC', padding: '16px 20px', margin: 0, overflowX: 'auto',
+          whiteSpace: 'pre'
+        }}>
+          {lines.map((line, i) => (
+            <div key={i}>{highlightLine(line)}</div>
+          ))}
+        </pre>
+      </div>
     </div>
   );
 }
@@ -215,6 +244,7 @@ export default function IntegrationGuidePage() {
   const TAB_CONTENT = buildTabContent(INGEST_ORIGIN);
   const content = TAB_CONTENT[activeTab];
   const [endpointCopied, setEndpointCopied] = useState(false);
+
   const copyEndpoint = async () => {
     try { await navigator.clipboard.writeText(INGEST_ORIGIN); }
     catch { /* ignore */ }
@@ -223,100 +253,111 @@ export default function IntegrationGuidePage() {
   };
 
   return (
-    <div className="page-enter">
-      {/* Header */}
-      <div style={{ marginBottom: 20 }}>
-        <div style={{ fontFamily: 'Syne Mono, monospace', fontSize: 22, color: '#ffffff', textShadow: '0 0 24px rgba(255,255,255,0.35)', letterSpacing: 2 }}>
-          INTEGRATION GUIDE
+    <div className="page-enter" style={{ minHeight: '100vh', paddingBottom: 40 }}>
+      
+      {/* ── Page Header ── */}
+      <div className="ed-page-head">
+        <div className="ed-page-head-top">
+          <div className="ed-page-head-eyebrow">§ DEVELOPER · SDK & API INTEGRATION</div>
+          <div className="ed-page-head-meta">DOCS V4.2</div>
         </div>
-        <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 10, color: '#555555', letterSpacing: 4, textTransform: 'uppercase', marginTop: 4 }}>
-          Connect your applications to TrustFlow
-        </div>
-      </div>
-
-      {/* Endpoint banner — the single most-missed config field */}
-      <div style={{
-        marginBottom: 28,
-        padding: '14px 18px',
-        background: 'rgba(72,187,120,0.06)',
-        border: '1px solid rgba(72,187,120,0.25)',
-        borderRadius: 8,
-        display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
-      }}>
-        <div style={{
-          fontFamily: 'IBM Plex Mono, monospace', fontSize: 10, color: '#48bb78',
-          letterSpacing: '0.12em', textTransform: 'uppercase',
-        }}>
-          YOUR INGEST ENDPOINT
-        </div>
-        <code style={{
-          fontFamily: 'IBM Plex Mono, monospace', fontSize: 13, color: '#ffffff',
-          background: '#060e14', padding: '6px 12px', borderRadius: 4,
-          border: '1px solid rgba(255,255,255,0.1)', letterSpacing: '0.02em',
-          wordBreak: 'break-all', flex: 1, minWidth: 240,
-        }}>
-          {INGEST_ORIGIN}
-        </code>
-        <button onClick={copyEndpoint} style={{
-          fontFamily: 'IBM Plex Mono, monospace', fontSize: 10,
-          padding: '6px 14px', borderRadius: 4, cursor: 'pointer',
-          border: '1px solid rgba(72,187,120,0.4)',
-          background: endpointCopied ? 'rgba(72,187,120,0.2)' : 'rgba(72,187,120,0.08)',
-          color: '#48bb78', letterSpacing: '0.08em', textTransform: 'uppercase',
-        }}>
-          {endpointCopied ? 'COPIED' : 'COPY'}
-        </button>
-        <div style={{ flexBasis: '100%', fontFamily: 'IBM Plex Mono, monospace', fontSize: 10, color: '#a0a0a0', letterSpacing: '0.04em' }}>
-          Pass this as <span style={{ color: '#ffffff' }}>endpoint</span> when initializing the SDK. If omitted, the SDK defaults to localhost and your events never reach this dashboard.
+        <h1 className="ed-page-head-title">
+          Integration <em>Guide.</em>
+        </h1>
+        <div className="ed-page-head-dek">
+          Connect your web applications, backend microservices, and custom event pipelines directly to TrustFlow's ingestion engine.
         </div>
       </div>
 
-      {/* Tab bar */}
+      {/* ── Endpoint Banner Card ── */}
       <div style={{
-        display: 'flex', gap: 4, marginBottom: 28,
-        borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: 0,
+        marginBottom: 32,
+        padding: '20px 24px',
+        background: 'var(--bg-elevated)',
+        border: '1px solid var(--border-mid)',
+        borderRadius: 'var(--radius-lg)',
+        boxShadow: 'var(--shadow-sm)',
+        display: 'flex', flexDirection: 'column', gap: 12
       }}>
-        {TABS.map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            style={{
-              fontFamily: 'IBM Plex Mono, monospace', fontSize: 12,
-              padding: '10px 24px', cursor: 'pointer',
-              border: 'none', borderBottom: activeTab === tab.id ? '2px solid #ffffff' : '2px solid transparent',
-              background: activeTab === tab.id ? 'rgba(255,255,255,0.06)' : 'transparent',
-              color: activeTab === tab.id ? '#ffffff' : '#555555',
-              letterSpacing: '0.1em', textTransform: 'uppercase',
-              transition: 'all 0.2s', borderRadius: '6px 6px 0 0',
-            }}
-          >
-            {tab.label}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+            <Terminal size={14} />
+            Target Ingest Endpoint
+          </div>
+          <button onClick={copyEndpoint} className="btn btn-ghost" style={{ fontSize: '0.75rem', padding: '4px 12px' }}>
+            {endpointCopied ? <Check size={12} style={{ color: 'var(--accent-green)' }} /> : <Copy size={12} />}
+            {endpointCopied ? 'Copied Endpoint' : 'Copy Endpoint'}
           </button>
-        ))}
+        </div>
+
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          background: '#14110F', padding: '10px 16px', borderRadius: 'var(--radius-md)',
+          border: '1px solid rgba(20, 17, 15, 0.3)'
+        }}>
+          <code style={{ fontFamily: 'var(--font-mono)', fontSize: '0.92rem', color: '#60A5FA', fontWeight: 600, letterSpacing: '0.02em', flex: 1, wordBreak: 'break-all' }}>
+            {INGEST_ORIGIN}
+          </code>
+        </div>
+
+        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          Pass this URI as <strong style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>endpoint</strong> when instantiating the SDK. If omitted, the client SDK defaults to localhost and your security events will not reach your tenant dashboard.
+        </div>
       </div>
 
-      {/* Tab content */}
-      <div key={activeTab} style={{ animation: 'fadeIn 0.3s ease' }}>
-        <div style={{
-          fontFamily: 'Syne Mono, monospace', fontSize: 16, color: '#e8f4f8',
-          marginBottom: 24, letterSpacing: '0.05em',
+      {/* ── Tab Switcher ── */}
+      <div style={{
+        display: 'flex', gap: 8, marginBottom: 28,
+        borderBottom: '1px solid var(--border-mid)', paddingBottom: 12
+      }}>
+        {TABS.map(tab => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                fontFamily: 'var(--font-body)', fontSize: '0.88rem', fontWeight: 600,
+                padding: '8px 20px', cursor: 'pointer',
+                borderRadius: 'var(--radius-full)',
+                border: isActive ? '1px solid var(--accent)' : '1px solid var(--border-dim)',
+                background: isActive ? 'var(--accent)' : 'var(--bg-glass)',
+                color: isActive ? '#FFFFFF' : 'var(--text-secondary)',
+                letterSpacing: '0.02em',
+                transition: 'all 0.2s ease',
+                display: 'flex', alignItems: 'center', gap: 8,
+                boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
+              }}
+            >
+              <span>{tab.icon}</span>
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ── Tab Content ── */}
+      <div key={activeTab} className="ed-fade" style={{ animation: 'ed-fade-up 0.4s var(--ease-out) both' }}>
+        <h2 style={{
+          fontFamily: 'var(--font-display)', fontSize: '1.4rem', color: 'var(--text-primary)',
+          marginBottom: 20, letterSpacing: '-0.01em'
         }}>
           {content.title}
-        </div>
+        </h2>
 
         {content.sections.map((section, i) => (
-          <div key={i} style={{ marginBottom: 28 }}>
+          <div key={i} style={{ marginBottom: 32 }}>
             <div style={{
-              fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-              color: '#ffffff', letterSpacing: '0.12em', textTransform: 'uppercase',
-              marginBottom: 10, opacity: 0.8,
+              fontFamily: 'var(--font-mono)', fontSize: '0.72rem',
+              color: 'var(--accent)', letterSpacing: '0.14em', textTransform: 'uppercase',
+              marginBottom: 6, fontWeight: 600
             }}>
               {section.heading}
             </div>
             {section.description && (
               <div style={{
-                fontFamily: 'IBM Plex Mono, monospace', fontSize: 12,
-                color: '#a0a0a0', marginBottom: 10, lineHeight: 1.6,
+                fontFamily: 'var(--font-body)', fontSize: '0.9rem',
+                color: 'var(--text-secondary)', marginBottom: 12, lineHeight: 1.6
               }}>
                 {section.description}
               </div>
@@ -326,19 +367,19 @@ export default function IntegrationGuidePage() {
         ))}
       </div>
 
-      {/* Footer note */}
+      {/* ── Footer Note ── */}
       <div style={{
-        marginTop: 40, padding: '16px 20px',
-        background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
-        borderRadius: 8,
+        marginTop: 36, padding: '20px 24px',
+        background: 'var(--bg-elevated)', border: '1px solid var(--border-mid)',
+        borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-sm)',
+        display: 'flex', alignItems: 'flex-start', gap: 16
       }}>
-        <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11, color: '#a0a0a0', lineHeight: 1.8 }}>
-          <span style={{ color: '#ffffff', letterSpacing: '0.1em' }}>NOTE:</span> You will need an API key to authenticate requests.
-          Generate one from the <span style={{ color: '#ffffff' }}>API Keys</span> page.
-          All API keys follow the format <span style={{ color: '#e6a817' }}>tf_live_*</span> for production
-          and <span style={{ color: '#e6a817' }}>tp_test_*</span> for sandbox environments.
+        <Shield size={20} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+          <strong style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em' }}>AUTHENTICATION REQUIREMENT:</strong> You need a valid API key to authenticate telemetry ingest requests. Generate one from the <strong style={{ color: 'var(--accent)' }}>API Keys</strong> page. Live production keys use the format <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-warm)', background: 'rgba(194, 65, 12, 0.1)', padding: '2px 6px', borderRadius: 4 }}>tf_live_*</code>, while sandbox test keys use <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-warm)', background: 'rgba(194, 65, 12, 0.1)', padding: '2px 6px', borderRadius: 4 }}>tp_test_*</code>.
         </div>
       </div>
+
     </div>
   );
 }

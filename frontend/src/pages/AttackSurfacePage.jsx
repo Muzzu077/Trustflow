@@ -17,6 +17,83 @@ import {
 import ExecutiveSummary from '../components/ExecutiveSummary';
 import QuickActionDock from '../components/QuickActionDock';
 
+// ─── Top-level TreeNode (must NOT be defined inside a render function) ─────────
+// Defining a component that uses hooks inside another component's body causes
+// React to create a new component type on every render, crashing in production.
+function TreeNode({ node }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const hasChildren = node.children && node.children.length > 0;
+
+  return (
+    <div style={{ marginLeft: 24, borderLeft: '1px solid var(--border-dim, rgba(255,255,255,0.08))', paddingLeft: 16, position: 'relative', marginVertical: 6 }}>
+      <div style={{
+        position: 'absolute',
+        left: 0,
+        top: 14,
+        width: 14,
+        height: 1,
+        background: 'var(--border-dim, rgba(255,255,255,0.08))'
+      }} />
+      
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
+        {hasChildren && (
+          <button 
+            onClick={() => setCollapsed(!collapsed)}
+            style={{ 
+              background: 'transparent', border: 'none', color: 'var(--text-muted, #868e96)', 
+              cursor: 'pointer', display: 'flex', padding: 2, alignItems: 'center' 
+            }}
+          >
+            <ChevronDown size={14} style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.2s', color: 'var(--text-primary)' }} />
+          </button>
+        )}
+        {!hasChildren && <span style={{ width: 18 }} />}
+        
+        <Globe size={14} style={{ color: hasChildren ? 'var(--accent, #3b82f6)' : 'var(--text-muted, #868e96)' }} />
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-primary, #f8f9fa)', fontWeight: hasChildren ? 600 : 400 }}>
+          {node.domain}
+        </span>
+        {node.ip && (
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted, #868e96)', background: 'rgba(255,255,255,0.04)', padding: '2px 8px', borderRadius: 4, fontFamily: 'var(--font-mono)' }}>
+            {node.ip}
+          </span>
+        )}
+        {node.provider && (
+          <span style={{ fontSize: '0.7rem', color: 'var(--accent-green, #10b981)', border: '1px solid rgba(16, 185, 129, 0.2)', padding: '1px 6px', borderRadius: 4, fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
+            {node.provider}
+          </span>
+        )}
+      </div>
+
+      {node.technology && node.technology.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4, marginLeft: 28 }}>
+          {node.technology.map((techName, idx) => (
+            <span 
+              key={idx} 
+              style={{ 
+                fontSize: '0.68rem', padding: '2px 6px', 
+                background: 'rgba(255, 255, 255, 0.05)', 
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                color: 'var(--text-muted, #adb5bd)', borderRadius: 4 
+              }}
+            >
+              {techName}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {hasChildren && !collapsed && (
+        <div style={{ marginTop: 4 }}>
+          {node.children.map((child, idx) => (
+            <TreeNode key={child.domain + '-' + idx} node={child} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const SEV_COLORS = {
   critical: '#ff4b4b',
   high: '#ff922b',
@@ -384,81 +461,6 @@ export default function AttackSurfacePage() {
   const strokeCircumference = 2 * Math.PI * strokeRadius;
   const strokeOffset = strokeCircumference - (securityScore / 100) * strokeCircumference;
 
-  // Tree Node Renderer Component
-  const TreeNode = ({ node }) => {
-    const [collapsed, setCollapsed] = useState(false);
-    const hasChildren = node.children && node.children.length > 0;
-
-    return (
-      <div style={{ marginLeft: 24, borderLeft: '1px solid var(--border-dim, rgba(255,255,255,0.08))', paddingLeft: 16, position: 'relative', marginVertical: 6 }}>
-        <div style={{
-          position: 'absolute',
-          left: 0,
-          top: 14,
-          width: 14,
-          height: 1,
-          background: 'var(--border-dim, rgba(255,255,255,0.08))'
-        }} />
-        
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
-          {hasChildren && (
-            <button 
-              onClick={() => setCollapsed(!collapsed)}
-              style={{ 
-                background: 'transparent', border: 'none', color: 'var(--text-muted, #868e96)', 
-                cursor: 'pointer', display: 'flex', padding: 2, alignItems: 'center' 
-              }}
-            >
-              <ChevronDown size={14} style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.2s', color: 'var(--text-primary)' }} />
-            </button>
-          )}
-          {!hasChildren && <span style={{ width: 18 }} />}
-          
-          <Globe size={14} style={{ color: hasChildren ? 'var(--accent, #3b82f6)' : 'var(--text-muted, #868e96)' }} />
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-primary, #f8f9fa)', fontWeight: hasChildren ? 600 : 400 }}>
-            {node.domain}
-          </span>
-          {node.ip && (
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted, #868e96)', background: 'rgba(255,255,255,0.04)', padding: '2px 8px', borderRadius: 4, fontFamily: 'var(--font-mono)' }}>
-              {node.ip}
-            </span>
-          )}
-          {node.provider && (
-            <span style={{ fontSize: '0.7rem', color: 'var(--accent-green, #10b981)', border: '1px solid rgba(16, 185, 129, 0.2)', padding: '1px 6px', borderRadius: 4, fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
-              {node.provider}
-            </span>
-          )}
-        </div>
-
-        {node.technology && node.technology.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4, marginLeft: 28 }}>
-            {node.technology.map((techName, idx) => (
-              <span 
-                key={idx} 
-                style={{ 
-                  fontSize: '0.68rem', padding: '2px 6px', 
-                  background: 'rgba(255, 255, 255, 0.05)', 
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  color: 'var(--text-muted, #adb5bd)', borderRadius: 4 
-                }}
-              >
-                {techName}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {hasChildren && !collapsed && (
-          <div style={{ marginTop: 4 }}>
-            {node.children.map((child, idx) => (
-              <TreeNode key={child.domain + '-' + idx} node={child} />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   // Loading indicator for full page syncs
   if (loading && scans.length === 0) {
     return (
@@ -530,10 +532,7 @@ export default function AttackSurfacePage() {
           <div style={{ marginTop: 20 }}>
             <QuickActionDock
               onUploadClick={() => setActiveTab('reports')}
-              onSearchClick={() => {
-                const searchBtn = document.querySelector('button[title="Search (⌘K)"]');
-                if (searchBtn) searchBtn.click();
-              }}
+              onSearchClick={() => window.dispatchEvent(new CustomEvent('tf:open-search'))}
             />
           </div>
         </div>

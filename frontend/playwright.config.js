@@ -19,6 +19,9 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     headless: true,
     ignoreHTTPSErrors: true,
+    launchOptions: {
+      executablePath: process.env.PW_EXECUTABLE_PATH || '/usr/bin/chromium',
+    },
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },

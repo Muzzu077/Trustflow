@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Search, Bell, LogOut, ChevronRight } from 'lucide-react';
 import './index.css';
@@ -42,6 +43,7 @@ const AnomalyLabPage        = lazy(() => import('./pages/AnomalyLabPage'));
 const CompliancePage        = lazy(() => import('./pages/CompliancePage'));
 const PlaybookBuilderPage   = lazy(() => import('./pages/PlaybookBuilderPage'));
 const ThreatHuntingPage     = lazy(() => import('./pages/ThreatHuntingPage'));
+const SettingsPage          = lazy(() => import('./pages/SettingsPage'));
 const EDRPage               = lazy(() => import('./pages/EDRPage'));
 const AssetsPage            = lazy(() => import('./pages/AssetsPage'));
 const CasesPage             = lazy(() => import('./pages/CasesPage'));
@@ -78,6 +80,7 @@ const ROUTE_TITLES = {
   '/anomaly-lab':     { section: 'Admin',      title: 'Anomaly Lab' },
   '/compliance':      { section: 'Admin',      title: 'Compliance' },
   '/admin/users':     { section: 'Admin',      title: 'Users' },
+  '/settings':        { section: 'System',     title: 'Settings' },
 };
 
 const topBarStyles = {
@@ -228,6 +231,7 @@ function TopBar({ user, onLogout }) {
 
   // Topbar Dropdowns
   const [profileOpen, setProfileOpen] = useState(false);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
   const [notifOpen, setNotifOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [activeTenant, setActiveTenant] = useState('Acme Corp (Default)');
@@ -283,7 +287,7 @@ function TopBar({ user, onLogout }) {
   // Click outside handlers
   useEffect(() => {
     const clickHandler = (e) => {
-      if (profileRef.current && !profileRef.current.contains(e.target)) setProfileOpen(false);
+      if (profileRef.current && !profileRef.current.contains(e.target) && !e.target.closest?.('[data-profile-dropdown]')) setProfileOpen(false);
       if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
       if (tenantRef.current && !tenantRef.current.contains(e.target)) setTenantOpen(false);
     };
@@ -291,16 +295,22 @@ function TopBar({ user, onLogout }) {
     return () => document.removeEventListener('mousedown', clickHandler);
   }, []);
 
-  // Keyboard shortcut listener (⌘K / Ctrl+K)
+  // Keyboard shortcut listener (⌘K / Ctrl+K) + custom event from QuickActionDock
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         setSearchOpen(prev => !prev);
       }
+      if (e.key === 'Escape') setSearchOpen(false);
     };
+    const handleOpenSearch = () => setSearchOpen(true);
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('tf:open-search', handleOpenSearch);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('tf:open-search', handleOpenSearch);
+    };
   }, []);
 
   const crumb = useMemo(() => {
@@ -320,7 +330,7 @@ function TopBar({ user, onLogout }) {
   );
 
   return (
-    <div className="ed-topbar-wrapper" style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 24px', background: 'rgba(228, 228, 231, 0.55)', backdropFilter: 'blur(20px) saturate(180%)', borderBottom: '1px solid var(--border-dim)', marginBottom: 24 }}>
+    <div className="ed-topbar-wrapper" style={{ position: 'sticky', top: 0, zIndex: 50, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 24px', height: 56, background: 'rgba(237, 231, 220, 0.85)', backdropFilter: 'blur(24px) saturate(180%)', borderBottom: '1px solid rgba(20, 17, 15, 0.10)', marginBottom: 28, boxShadow: '0 1px 0 rgba(20, 17, 15, 0.05)' }}>
       {/* Left — breadcrumb & tenant switcher */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
         <div style={topBarStyles.left}>
@@ -495,10 +505,50 @@ function TopBar({ user, onLogout }) {
 
         <div style={{ width: 1, height: 16, background: 'var(--border-dim)' }} />
 
+        {/* Direct Log Out Button in TopBar */}
+        <button
+          data-testid="topbar-logout-btn"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onLogout();
+          }}
+          style={{
+            padding: '6px 12px',
+            background: 'rgba(185, 28, 28, 0.1)',
+            border: '1px solid rgba(185, 28, 28, 0.25)',
+            borderRadius: 6,
+            color: '#B91C1C',
+            fontSize: '0.78rem',
+            fontWeight: 650,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            transition: 'all 0.15s ease'
+          }}
+          onMouseEnter={e => e.currentTarget.style.background = 'rgba(185, 28, 28, 0.18)'}
+          onMouseLeave={e => e.currentTarget.style.background = 'rgba(185, 28, 28, 0.1)'}
+          title="Log Out of TrustFlow"
+        >
+          <LogOut size={13} />
+          <span>Log Out</span>
+        </button>
+
         {/* Profile Dropdown */}
         <div ref={profileRef} style={{ position: 'relative' }}>
           <button
-            onClick={() => setProfileOpen(!profileOpen)}
+            data-testid="profile-dropdown-btn"
+            onClick={() => {
+              if (profileRef.current) {
+                const rect = profileRef.current.getBoundingClientRect();
+                setDropdownPos({
+                  top: rect.bottom + 8,
+                  left: Math.max(12, rect.right - 220)
+                });
+              }
+              setProfileOpen(!profileOpen);
+            }}
             style={{
               background: 'transparent',
               border: 'none',
@@ -520,28 +570,32 @@ function TopBar({ user, onLogout }) {
             }}>{initials}</div>
             <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', fontWeight: 500 }}>{name}</span>
           </button>
-          {profileOpen && (
-            <div style={{
-              position: 'absolute',
-              top: '120%',
-              right: 0,
-              width: 200,
-              background: 'var(--bg-elevated)',
-              border: '1px solid var(--border-mid)',
-              borderRadius: 'var(--radius-md)',
-              boxShadow: 'var(--shadow-md)',
-              zIndex: 1000,
-              padding: 8,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4
-            }}>
+          {profileOpen && createPortal(
+            <div
+              data-profile-dropdown="true"
+              style={{
+                position: 'fixed',
+                top: dropdownPos.top || 60,
+                left: dropdownPos.left || 1000,
+                width: 220,
+                background: '#EDE7DC',
+                border: '1px solid rgba(20, 17, 15, 0.15)',
+                borderRadius: 'var(--radius-md)',
+                boxShadow: '0 16px 40px rgba(20, 17, 15, 0.18), 0 4px 12px rgba(20, 17, 15, 0.1)',
+                zIndex: 9999999,
+                padding: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4
+              }}
+            >
               <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-dim)' }}>
                 <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)' }}>{name}</div>
                 <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>ROLE: {user?.role?.toUpperCase()}</div>
               </div>
               <button
-                onClick={() => { setProfileOpen(false); navigate('/notifications'); }}
+                data-testid="settings-btn"
+                onClick={() => { setProfileOpen(false); navigate('/settings'); }}
                 style={{
                   padding: '8px 10px',
                   textAlign: 'left',
@@ -584,46 +638,51 @@ function TopBar({ user, onLogout }) {
               )}
               <div style={{ height: 1, background: 'var(--border-dim)', margin: '4px 0' }} />
               <button
-                onClick={() => {
+                data-testid="logout-btn"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setProfileOpen(false);
                   onLogout();
                 }}
                 style={{
-                  padding: '8px 10px',
+                  padding: '10px 12px',
                   textAlign: 'left',
-                  background: 'transparent',
-                  border: 'none',
+                  background: 'rgba(185,28,28,0.08)',
+                  border: '1px solid rgba(185,28,28,0.2)',
                   borderRadius: 'var(--radius-sm)',
-                  fontSize: '0.78rem',
-                  color: 'var(--accent-red, #B91C1C)',
+                  fontSize: '0.82rem',
+                  color: '#B91C1C',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  fontWeight: 600
+                  fontWeight: 650
                 }}
-                onMouseEnter={e => e.currentTarget.style.background = 'rgba(185,28,28,0.06)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                onMouseEnter={e => e.currentTarget.style.background = 'rgba(185,28,28,0.15)'}
+                onMouseLeave={e => e.currentTarget.style.background = 'rgba(185,28,28,0.08)'}
               >
-                <LogOut size={12} /> Log Out
+                <LogOut size={14} /> Log Out
               </button>
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       </div>
 
-      {/* Global Command Palette / Search Dialog */}
-      {searchOpen && (
+      {/* Global Command Palette / Search Dialog (Portalled to document.body) */}
+      {searchOpen && createPortal(
         <div style={{
           position: 'fixed',
           inset: 0,
-          background: 'rgba(20, 17, 15, 0.45)',
-          backdropFilter: 'blur(8px)',
+          background: 'rgba(20, 17, 15, 0.55)',
+          backdropFilter: 'blur(10px)',
+          WebkitBackdropFilter: 'blur(10px)',
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'center',
           paddingTop: 120,
-          zIndex: 99999
+          zIndex: 999999
         }} onClick={() => setSearchOpen(false)}>
           <div style={{
             width: 550,
@@ -714,7 +773,8 @@ function TopBar({ user, onLogout }) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -845,6 +905,7 @@ function App() {
     localStorage.removeItem('tp_user');
     setAuthenticated(false);
     setUser(null);
+    window.location.href = '/login';
   };
 
   if (loading) {
@@ -907,7 +968,7 @@ function App() {
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/playbook-builder" element={<PlaybookBuilderPage />} />
 
-              <Route path="/response"     element={<ResponsePage user={user} />} />
+              <Route path="/response"     element={<AdminOnly user={user}><ResponsePage user={user} /></AdminOnly>} />
               <Route path="/playbooks"    element={<PlaybooksPage user={user} />} />
 
               <Route path="/anomaly-lab"  element={<AdminOnly user={user}><AnomalyLabPage /></AdminOnly>} />
@@ -921,6 +982,7 @@ function App() {
               <Route path="/detection-lab" element={<AdminOnly user={user}><DetectionLabPage /></AdminOnly>} />
               <Route path="/attack-surface" element={<AttackSurfacePage />} />
               <Route path="/timeline"       element={<SecurityTimelinePage />} />
+              <Route path="/settings"       element={<SettingsPage />} />
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

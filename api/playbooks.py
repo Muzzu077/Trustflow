@@ -7,12 +7,12 @@ router = APIRouter(tags=["SOAR Playbooks"])
 
 @router.get("/playbooks")
 def list_playbooks_endpoint(current_user: User = Depends(get_current_user)):
-    from api.main import list_playbooks_endpoint as list_pb_func
+    from api.main import list_playbooks as list_pb_func
     return list_pb_func(current_user)
 
 @router.get("/playbooks/{attack_type}")
 def get_playbook_endpoint(attack_type: str, current_user: User = Depends(get_current_user)):
-    from api.main import get_playbook_endpoint as get_pb_func
+    from api.main import get_playbook_for_type as get_pb_func
     return get_pb_func(attack_type, current_user)
 
 @router.post("/playbooks/execute/{incident_id}")

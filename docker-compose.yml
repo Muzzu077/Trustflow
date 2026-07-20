@@ -81,6 +81,8 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://localhost,http://localhost:80}
       ASM_MAX_WORKERS: ${ASM_MAX_WORKERS:-3}
       ASM_SCAN_TIMEOUT: ${ASM_SCAN_TIMEOUT:-600}
+      AUTH_RATE_LIMIT_LOGIN: 1000
+      AUTH_RATE_LIMIT_REGISTER: 1000
     ports:
       - "8000:8000"
     depends_on:

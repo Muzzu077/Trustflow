@@ -125,6 +125,12 @@ def process_pending(once: bool = False) -> int:
         except Exception:
             if once:
                 return processed
+            # Re-ensure consumer groups if deleted or connection lost
+            for stream in _HANDLERS:
+                try:
+                    ingest_queue.ensure_group(stream)
+                except Exception:
+                    pass
             time.sleep(2)
             continue
 

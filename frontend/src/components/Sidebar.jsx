@@ -5,7 +5,7 @@ import {
   LayoutDashboard, AppWindow, AlertTriangle, Network, Globe, Search,
   Key, Code, Bell, Workflow, Zap, Play,
   BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X,
-  Cpu, Laptop, Briefcase, Bot, Beaker, Clock, ChevronLeft, ChevronRight
+  Cpu, Laptop, Briefcase, Bot, Beaker, Clock, ChevronLeft, ChevronRight, LogOut, Settings
 } from 'lucide-react';
 import { fetchStats, fetchIncidents } from '../api/client';
 
@@ -30,6 +30,7 @@ const NAV = [
   { path: '/response',        label: 'SOAR',         sub: 'Auto response',    icon: Zap,       group: 'developer' },
   { path: '/playbooks',       label: 'Playbooks',    sub: 'SOAR flows',       icon: Play,      group: 'developer' },
 
+  { path: '/settings',        label: 'Settings',     sub: 'User & tenant config', icon: Settings,  group: 'admin' },
   { path: '/detection-lab',label: 'Detection Lab', sub: 'Validation lab',  icon: Beaker,       group: 'admin', adminOnly: true },
   { path: '/anomaly-lab',  label: 'Anomaly Lab',   sub: 'Behavioral models',icon: FlaskConical, group: 'admin', adminOnly: true },
   { path: '/compliance',   label: 'Compliance',    sub: 'SOC 2 · ISO',     icon: ShieldCheck,  group: 'admin', adminOnly: true },
@@ -156,25 +157,29 @@ export default function Sidebar({ role = 'user', isCollapsed = false, onToggleCo
     return () => clearInterval(interval);
   }, []);
 
-  // Update Recently Visited Pages
+  // Update Recently Visited Pages (storing only paths to avoid non-serializable Icon objects)
   useEffect(() => {
     const currentNav = NAV.find(n => n.path === location.pathname);
     if (currentNav) {
       setHistory(prev => {
         const filtered = prev.filter(p => p.path !== currentNav.path);
         const updated = [currentNav, ...filtered].slice(0, 3);
-        localStorage.setItem('tf_recent_pages', JSON.stringify(updated));
+        localStorage.setItem('tf_recent_pages', JSON.stringify(updated.map(p => p.path)));
         return updated;
       });
     }
   }, [location.pathname]);
 
-  // Load Recently Visited Pages on mount
+  // Load Recently Visited Pages on mount (resolving paths back to NAV objects containing active Icons)
   useEffect(() => {
     try {
       const stored = localStorage.getItem('tf_recent_pages');
       if (stored) {
-        setHistory(JSON.parse(stored));
+        const paths = JSON.parse(stored);
+        const resolved = paths
+          .map(p => NAV.find(n => n.path === p))
+          .filter(Boolean);
+        setHistory(resolved);
       }
     } catch {}
   }, []);
@@ -311,6 +316,48 @@ export default function Sidebar({ role = 'user', isCollapsed = false, onToggleCo
             </div>
           )}
         </nav>
+
+        {/* Sidebar Log Out Button */}
+        <div style={{ padding: isCollapsed ? '12px 8px' : '12px 24px', borderTop: '1px solid var(--border-dim)' }}>
+          <button
+            data-testid="sidebar-logout-btn"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                const tokens = JSON.parse(localStorage.getItem('tp_tokens') || '{}');
+                if (tokens.refresh_token) {
+                  import('../api/client').then(m => m.authLogout(tokens.refresh_token)).catch(() => {});
+                }
+              } catch {}
+              localStorage.clear();
+              sessionStorage.clear();
+              window.location.replace('/login');
+            }}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: isCollapsed ? 'center' : 'flex-start',
+              gap: 8,
+              padding: isCollapsed ? '10px 0' : '8px 12px',
+              background: 'rgba(185, 28, 28, 0.08)',
+              border: '1px solid rgba(185, 28, 28, 0.2)',
+              borderRadius: 'var(--radius-sm)',
+              color: '#B91C1C',
+              fontSize: '0.78rem',
+              fontWeight: 650,
+              cursor: 'pointer',
+              transition: 'background 0.15s ease'
+            }}
+            onMouseEnter={e => e.currentTarget.style.background = 'rgba(185, 28, 28, 0.16)'}
+            onMouseLeave={e => e.currentTarget.style.background = 'rgba(185, 28, 28, 0.08)'}
+            title="Log Out of TrustFlow"
+          >
+            <LogOut size={14} />
+            {!isCollapsed && <span>Log Out</span>}
+          </button>
+        </div>
 
         {/* Colophon */}
         {!isCollapsed && (

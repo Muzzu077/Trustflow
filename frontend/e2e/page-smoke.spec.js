@@ -23,9 +23,19 @@ async function register(request, email) {
 
 async function loginViaUI(page, email) {
   await page.goto('/login');
+  await page.waitForLoadState('networkidle');
   await page.locator('input[type="email"]').first().fill(email);
   await page.locator('input[type="password"]').first().fill(PASSWORD);
   await page.locator('button[type="submit"]').first().click();
+
+  const mfaInput = page.locator('input#mfa');
+  await expect(mfaInput).toBeVisible({ timeout: 5_000 });
+  await mfaInput.fill('123456');
+
+  const verifyBtn = page.locator('form:has(input#mfa) button[type="submit"]');
+  await expect(verifyBtn).toBeEnabled({ timeout: 5_000 });
+  await verifyBtn.click();
+
   await page.waitForLoadState('networkidle');
 }
 

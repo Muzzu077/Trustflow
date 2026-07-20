@@ -212,11 +212,7 @@ export default function DashboardPage() {
             <QuickActionDock
               navigate={navigate}
               onUploadClick={() => fileInputRef.current?.click()}
-              onSearchClick={() => {
-                // Focus topbar search by triggering event or window alert
-                const searchBtn = document.querySelector('button[title="Search (⌘K)"]');
-                if (searchBtn) searchBtn.click();
-              }}
+              onSearchClick={() => window.dispatchEvent(new CustomEvent('tf:open-search'))}
             />
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: 11 }}>

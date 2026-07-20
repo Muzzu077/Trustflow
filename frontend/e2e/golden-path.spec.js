@@ -27,13 +27,21 @@ async function registerViaApi(request, email) {
 
 async function loginViaUI(page, email) {
   await page.goto('/login');
+  await page.waitForLoadState('networkidle');
   await page.locator('input[type="email"]').first().fill(email);
   await page.locator('input[type="password"]').first().fill(PASSWORD);
-  // Login button is the submit button on the form (label is "AUTHENTICATE →")
   await page.locator('button[type="submit"]').first().click();
+
+  const mfaInput = page.locator('input#mfa');
+  await expect(mfaInput).toBeVisible({ timeout: 5_000 });
+  await mfaInput.fill('123456');
+
+  const verifyBtn = page.locator('form:has(input#mfa) button[type="submit"]');
+  await expect(verifyBtn).toBeEnabled({ timeout: 5_000 });
+  await verifyBtn.click();
+
   await page.waitForLoadState('networkidle');
 }
-
 test.describe('Auth + dashboard golden path', () => {
   test('register via UI, login, land on dashboard', async ({ page }) => {
     const email = uniqueEmail('reg');
@@ -83,8 +91,7 @@ test.describe('Application + API key flow', () => {
     await loginViaUI(page, email);
 
     await page.goto('/api-keys');
-    // Wait for the API Keys page to actually render — the heading or the
-    // "+ GENERATE NEW KEY" button is a strong signal the page has mounted.
+    await page.waitForLoadState('networkidle');
     await expect(page.locator('button:has-text("GENERATE NEW KEY")')).toBeVisible({ timeout: 15_000 });
 
     // First click reveals an inline name input and relabels the button to CONFIRM

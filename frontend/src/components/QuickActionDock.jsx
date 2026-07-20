@@ -22,7 +22,10 @@ export default function QuickActionDock({ onUploadClick, onSearchClick, navigate
     {
       label: 'SEARCH THREATS',
       icon: Search,
-      onClick: onSearchClick || (() => {})
+      onClick: () => {
+        if (onSearchClick) onSearchClick();
+        else window.dispatchEvent(new CustomEvent('tf:open-search'));
+      }
     },
     {
       label: 'AI COPILOT',

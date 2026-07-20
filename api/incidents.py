@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Body
+from fastapi import APIRouter, Depends, Query, Body, BackgroundTasks
 from typing import Optional
 from api.schemas import StatusUpdate, ResponseTrigger
 from src.database import User
@@ -43,38 +43,38 @@ def get_disabled_accounts_endpoint(current_user: User = Depends(get_current_user
 
 @router.get("/ml-metrics")
 def ml_metrics(current_user: User = Depends(require_admin)):
-    from api.main import ml_metrics as metrics_func
+    from api.main import get_ml_metrics_endpoint as metrics_func
     return metrics_func(current_user)
 
 @router.get("/ml/ensemble")
 def ensemble_metrics(current_user: User = Depends(require_admin)):
-    from api.main import ensemble_metrics as ens_metrics_func
+    from api.main import ml_ensemble_metrics as ens_metrics_func
     return ens_metrics_func(current_user)
 
 @router.post("/ml/ensemble/train")
 def train_ensemble_endpoint(current_user: User = Depends(require_admin)):
-    from api.main import train_ensemble_endpoint as train_ens_func
+    from api.main import ml_ensemble_train as train_ens_func
     return train_ens_func(current_user)
 
 @router.get("/ml/zero-day")
 def get_zero_day_clusters(current_user: User = Depends(get_current_user)):
-    from api.main import get_zero_day_clusters as zd_func
+    from api.main import ml_zero_day as zd_func
     return zd_func(current_user)
 
 @router.get("/ml/sequence-anomaly")
 def get_sequence_anomalies(top_k: int = Query(10, ge=1, le=100), current_user: User = Depends(get_current_user)):
-    from api.main import get_sequence_anomalies as seq_func
+    from api.main import ml_sequence_anomaly as seq_func
     return seq_func(top_k, current_user)
 
 @router.post("/ml/sequence-anomaly/train")
 def train_sequence_anomaly_model(epochs: int = Query(5, ge=1, le=50), current_user: User = Depends(require_admin)):
-    from api.main import train_sequence_anomaly_model as train_seq_func
+    from api.main import ml_sequence_anomaly_train as train_seq_func
     return train_seq_func(epochs, current_user)
 
 @router.post("/ml/retrain")
-def force_retrain(current_user: User = Depends(require_admin)):
-    from api.main import force_retrain as retrain_func
-    return retrain_func(current_user)
+def force_retrain(background_tasks: BackgroundTasks, current_user: User = Depends(require_admin)):
+    from api.main import trigger_retrain as retrain_func
+    return retrain_func(background_tasks, current_user)
 
 @router.get("/ml/retrain/status")
 def retrain_status(current_user: User = Depends(require_admin)):
@@ -83,17 +83,17 @@ def retrain_status(current_user: User = Depends(require_admin)):
 
 @router.get("/explainability")
 def explainability_shap(current_user: User = Depends(get_current_user)):
-    from api.main import explainability_shap as shap_func
+    from api.main import get_explainability as shap_func
     return shap_func(current_user)
 
 @router.get("/shap")
 def explainability_alias(current_user: User = Depends(get_current_user)):
-    from api.main import explainability_alias as alias_func
+    from api.main import get_shap_values as alias_func
     return alias_func(current_user)
 
 @router.get("/prediction")
 def get_prediction(current_user: User = Depends(get_current_user)):
-    from api.main import get_prediction as pred_func
+    from api.main import get_threat_prediction as pred_func
     return pred_func(current_user)
 
 @router.get("/timeline/{incident_id}")
@@ -108,7 +108,7 @@ def feedback_stats(current_user: User = Depends(require_admin)):
 
 @router.get("/model/drift")
 def model_drift(current_user: User = Depends(require_admin)):
-    from api.main import model_drift as drift_func
+    from api.main import get_model_drift as drift_func
     return drift_func(current_user)
 
 @router.post("/api/feedback/{incident_id}")
@@ -119,7 +119,7 @@ def submit_feedback(incident_id: int, body: dict, current_user: User = Depends(g
 
 @router.get("/adversarial/results")
 def adversarial_results(current_user: User = Depends(require_admin)):
-    from api.main import adversarial_results as adv_res_func
+    from api.main import get_adversarial_results as adv_res_func
     return adv_res_func(current_user)
 
 @router.post("/adversarial/run")

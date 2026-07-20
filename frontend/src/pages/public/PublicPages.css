@@ -1,72 +1,92 @@
 /* ═══════════════════════════════════════════════════════════════════
-   Public Marketing/Legal/Docs Pages — Shared Layout
-   Extends LandingPage.css (Warm Zinc Editorial theme)
+   Public Marketing/Legal/Docs Pages — Editorial Design Extension
+   Extends design/editorial.css (Warm Zinc Newsprint theme)
    ═══════════════════════════════════════════════════════════════════ */
+
+:root {
+  --lp-font-display: var(--ed-serif, 'Fraunces', Georgia, serif);
+  --lp-font-body:    var(--ed-sans, 'Instrument Sans', system-ui, sans-serif);
+  --lp-font-mono:    var(--ed-mono, 'JetBrains Mono', monospace);
+
+  --lp-text-primary: var(--ed-ink, #14110F);
+  --lp-text-secondary: var(--ed-ink-muted, #3B3630);
+  --lp-text-muted:   var(--ed-ink-faint, #7B7268);
+  --lp-accent:       var(--ed-accent, #C2410C);
+
+  --lp-bg-card:      #F2ECE0;
+  --lp-bg-card-solid:#F2ECE0;
+  --lp-border:       rgba(20, 17, 15, 0.16);
+  --lp-border-light: rgba(20, 17, 15, 0.12);
+  --lp-radius:       12px;
+}
 
 .pub-root {
   min-height: 100vh;
+  background: var(--ed-paper, #EDE7DC);
+  color: var(--ed-ink, #14110F);
+  font-family: var(--ed-sans, 'Instrument Sans', sans-serif);
 }
 
 .pub-header {
-  max-width: 900px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 10rem 4vw 3rem;
+  padding: 8rem 4vw 2.5rem;
   text-align: center;
   position: relative;
   z-index: 5;
 }
 
 .pub-title {
-  font-family: var(--lp-font-display);
-  font-size: clamp(2.4rem, 5vw, 4rem);
+  font-family: var(--ed-serif, 'Fraunces', serif);
+  font-size: clamp(2.4rem, 4.5vw, 3.8rem);
   font-weight: 400;
   line-height: 1.08;
   letter-spacing: -0.025em;
-  color: var(--lp-text-primary);
+  color: var(--ed-ink, #14110F);
   margin: 0.75rem 0 1rem;
 }
 
 .pub-subtitle {
-  font-family: var(--lp-font-body);
-  font-size: clamp(1rem, 1.4vw, 1.15rem);
-  color: var(--lp-text-muted);
-  max-width: 640px;
+  font-family: var(--ed-sans, sans-serif);
+  font-size: clamp(1rem, 1.3vw, 1.15rem);
+  color: var(--ed-ink-muted, #3B3630);
+  max-width: 680px;
   margin: 0 auto;
   line-height: 1.6;
 }
 
 .pub-content {
-  max-width: 820px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 2rem 4vw 6rem;
+  padding: 1.5rem 4vw 6rem;
   position: relative;
   z-index: 5;
 }
 
 /* ── Content typography ────────────────────────────────────────── */
 .pub-content h2 {
-  font-family: var(--lp-font-display);
+  font-family: var(--ed-serif, serif);
   font-size: 1.85rem;
   font-weight: 400;
-  color: var(--lp-text-primary);
-  margin: 2.5rem 0 1rem;
+  color: var(--ed-ink, #14110F);
+  margin: 2.75rem 0 1.25rem;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
 
 .pub-content h3 {
-  font-family: var(--lp-font-body);
+  font-family: var(--ed-sans, sans-serif);
   font-size: 1.15rem;
   font-weight: 600;
-  color: var(--lp-text-primary);
+  color: var(--ed-ink, #14110F);
   margin: 1.75rem 0 0.75rem;
 }
 
 .pub-content p,
 .pub-content li {
-  font-family: var(--lp-font-body);
+  font-family: var(--ed-sans, sans-serif);
   font-size: 1rem;
-  color: var(--lp-text-secondary);
+  color: var(--ed-ink-muted, #3B3630);
   line-height: 1.7;
   margin: 0 0 1rem;
 }
@@ -82,37 +102,37 @@
 }
 
 .pub-content a {
-  color: var(--lp-accent);
+  color: var(--ed-accent, #C2410C);
   text-decoration: none;
-  border-bottom: 1px dashed rgba(74, 93, 79, 0.4);
+  border-bottom: 1px dashed rgba(194, 65, 12, 0.5);
   transition: border-color 0.25s;
 }
 
 .pub-content a:hover {
-  border-bottom-color: var(--lp-accent);
+  border-bottom-color: var(--ed-accent, #C2410C);
 }
 
 .pub-content code {
-  font-family: var(--lp-font-mono);
+  font-family: var(--ed-mono, monospace);
   font-size: 0.85em;
-  background: rgba(28, 25, 23, 0.06);
-  border: 1px solid var(--lp-border);
+  background: rgba(20, 17, 15, 0.06);
+  border: 1px solid rgba(20, 17, 15, 0.14);
   border-radius: 4px;
-  padding: 0.1em 0.4em;
-  color: var(--lp-text-primary);
+  padding: 0.12em 0.4em;
+  color: var(--ed-ink, #14110F);
 }
 
 .pub-content pre {
-  background: #1C1917;
-  border-radius: var(--lp-radius);
-  padding: 1.5rem;
+  background: #14110F;
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem;
   overflow-x: auto;
   margin: 1.5rem 0;
-  font-family: var(--lp-font-mono);
+  font-family: var(--ed-mono, monospace);
   font-size: 0.85rem;
   line-height: 1.6;
-  color: #A8A29E;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.15);
+  color: #E5DCCA;
+  box-shadow: 0 8px 24px rgba(20, 17, 15, 0.15);
 }
 
 .pub-content pre code {
@@ -124,18 +144,18 @@
 
 .pub-content hr {
   border: none;
-  border-top: 1px solid var(--lp-border);
+  border-top: 1px solid rgba(20, 17, 15, 0.14);
   margin: 2.5rem 0;
 }
 
 /* ── Cards ─────────────────────────────────────────────────────── */
 .pub-card {
-  background: var(--lp-bg-card);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--lp-border-light);
-  border-radius: var(--lp-radius);
-  padding: 1.75rem 2rem;
+  background: #F2ECE0;
+  border: 1px solid rgba(20, 17, 15, 0.14);
+  border-radius: 12px;
+  padding: 1.5rem 1.75rem;
   margin: 1.25rem 0;
+  box-shadow: 0 2px 10px rgba(20, 17, 15, 0.03);
 }
 
 .pub-card h3:first-child { margin-top: 0; }
@@ -165,12 +185,11 @@
   width: 100%;
   border-collapse: collapse;
   margin: 1.5rem 0;
-  font-family: var(--lp-font-body);
-  font-size: 0.95rem;
-  background: var(--lp-bg-card);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--lp-border-light);
-  border-radius: var(--lp-radius);
+  font-family: var(--ed-sans, sans-serif);
+  font-size: 0.92rem;
+  background: #F2ECE0;
+  border: 1px solid rgba(20, 17, 15, 0.14);
+  border-radius: 12px;
   overflow: hidden;
 }
 
@@ -178,19 +197,20 @@
 .pub-table td {
   padding: 0.85rem 1.15rem;
   text-align: left;
-  border-bottom: 1px solid var(--lp-border);
+  border-bottom: 1px solid rgba(20, 17, 15, 0.12);
 }
 
 .pub-table th {
+  font-family: var(--ed-mono, monospace);
   font-weight: 600;
-  color: var(--lp-text-primary);
-  background: rgba(74, 93, 79, 0.05);
-  font-size: 0.85rem;
-  letter-spacing: 0.02em;
+  color: var(--ed-ink, #14110F);
+  background: rgba(20, 17, 15, 0.04);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-.pub-table td { color: var(--lp-text-secondary); }
+.pub-table td { color: var(--ed-ink-muted, #3B3630); }
 .pub-table tr:last-child td { border-bottom: none; }
 
 /* ── Status pills ──────────────────────────────────────────────── */
@@ -198,7 +218,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--lp-font-mono);
+  font-family: var(--ed-mono, monospace);
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.35rem 0.75rem;
@@ -227,8 +247,8 @@
 
 .pub-status-pill.unknown {
   background: rgba(120, 113, 108, 0.1);
-  color: var(--lp-text-muted);
-  border: 1px solid var(--lp-border);
+  color: var(--ed-ink-faint, #7B7268);
+  border: 1px solid rgba(20, 17, 15, 0.14);
 }
 
 .pub-status-dot {
@@ -241,48 +261,47 @@
 
 /* ── Metric cards ──────────────────────────────────────────────── */
 .pub-metric {
-  background: var(--lp-bg-card);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--lp-border-light);
-  border-radius: var(--lp-radius);
+  background: #F2ECE0;
+  border: 1px solid rgba(20, 17, 15, 0.14);
+  border-radius: 12px;
   padding: 1.5rem;
   text-align: center;
 }
 
 .pub-metric-value {
-  font-family: var(--lp-font-display);
+  font-family: var(--ed-serif, serif);
   font-size: 2.5rem;
-  color: var(--lp-text-primary);
+  color: var(--ed-ink, #14110F);
   line-height: 1;
   margin: 0.25rem 0;
 }
 
 .pub-metric-label {
-  font-family: var(--lp-font-mono);
+  font-family: var(--ed-mono, monospace);
   font-size: 0.7rem;
-  color: var(--lp-text-muted);
+  color: var(--ed-ink-faint, #7B7268);
   text-transform: uppercase;
   letter-spacing: 0.1em;
 }
 
 .pub-metric-unit {
-  font-family: var(--lp-font-body);
+  font-family: var(--ed-sans, sans-serif);
   font-size: 1rem;
-  color: var(--lp-text-muted);
+  color: var(--ed-ink-faint, #7B7268);
   margin-left: 0.25rem;
 }
 
 /* ── Callout / note ────────────────────────────────────────────── */
 .pub-callout {
-  background: rgba(74, 93, 79, 0.06);
-  border-left: 3px solid var(--lp-accent);
+  background: rgba(194, 65, 12, 0.06);
+  border-left: 3px solid var(--ed-accent, #C2410C);
   border-radius: 8px;
   padding: 1rem 1.25rem;
   margin: 1.5rem 0;
-  font-family: var(--lp-font-body);
-  font-size: 0.9rem;
-  color: var(--lp-text-secondary);
+  font-family: var(--ed-sans, sans-serif);
+  font-size: 0.92rem;
+  color: var(--ed-ink-muted, #3B3630);
   line-height: 1.6;
 }
 
-.pub-callout strong { color: var(--lp-text-primary); }
+.pub-callout strong { color: var(--ed-ink, #14110F); }
