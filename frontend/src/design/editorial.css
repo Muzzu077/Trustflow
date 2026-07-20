@@ -44,11 +44,7 @@ body.ed-theme {
   font-family: var(--ed-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  cursor: none; /* replaced by custom cursor */
-}
-
-@media (pointer: coarse) {
-  body.ed-theme { cursor: auto; } /* touch devices — restore native cursor */
+  cursor: auto;
 }
 
 body.ed-theme ::selection {
@@ -248,7 +244,7 @@ body.ed-theme::after {
   letter-spacing: 0.02em;
   padding: 0.85rem 1.5rem;
   border: none;
-  cursor: none;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
@@ -302,7 +298,7 @@ body.ed-theme::after {
 }
 
 /* ─── Magnetic cursor targets ───────────────────────────── */
-[data-cursor="hover"] { cursor: none; }
+[data-cursor="hover"] { cursor: pointer; }
 @media (pointer: coarse) { [data-cursor="hover"] { cursor: pointer; } }
 
 /* ─── Reveal utilities ──────────────────────────────────── */

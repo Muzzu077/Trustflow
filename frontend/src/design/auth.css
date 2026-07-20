@@ -243,7 +243,7 @@
   font-size: 0.65rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  cursor: none;
+  cursor: pointer;
   padding: 0;
   transition: color 0.2s var(--ed-ease);
   display: inline-flex;
