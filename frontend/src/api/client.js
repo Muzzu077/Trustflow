@@ -105,6 +105,10 @@ export const authForgotPassword = (email) =>
 export const authResetPassword = (token, password) =>
   api.post('/auth/reset-password', { token, password }).then(r => r.data);
 
+export const authMfaLogin = (mfa_token, code) =>
+  api.post('/auth/login/mfa', { mfa_token, code }).then(r => r.data);
+
+
 // ─── API Keys ────────────────────────────────────────────────────────────────
 
 export const fetchApiKeys = () => api.get('/keys').then(r => r.data);

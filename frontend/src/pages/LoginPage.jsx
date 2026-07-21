@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Shield, KeyRound, Mail, ArrowRight, ArrowLeft } from 'lucide-react';
-import { authLogin, authForgotPassword } from '../api/client';
+import { authLogin, authForgotPassword, authMfaLogin } from '../api/client';
 
 import '../design/editorial.css';
 import '../design/auth.css';
@@ -24,6 +24,7 @@ export default function LoginPage({ onLogin }) {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [pendingUser, setPendingUser] = useState(null);
+  const [mfaToken, setMfaToken] = useState('');  // server-issued mfa_pending JWT
   const [showForgot, setShowForgot] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
@@ -44,7 +45,20 @@ export default function LoginPage({ onLogin }) {
     setError('');
     try {
       const data = await authLogin(email, password);
-      setPendingUser(data);
+      if (data.mfa_required) {
+        // Server returned an mfa_pending token — real MFA required
+        setMfaToken(data.mfa_token || '');
+        setPendingUser(null);
+      } else {
+        // No MFA configured — tokens returned directly, skip MFA step
+        localStorage.setItem('tp_tokens', JSON.stringify({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token,
+        }));
+        localStorage.setItem('tp_user', JSON.stringify(data.user));
+        onLogin(data.user);
+        return;
+      }
       setMfaRequired(true);
     } catch (err) {
       setError(err.response?.data?.detail || 'Authentication failed');
@@ -53,20 +67,27 @@ export default function LoginPage({ onLogin }) {
     setLoading(false);
   };
 
-  const handleMfaSubmit = (e) => {
+  const handleMfaSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-    if (mfaCode.length === 6 && /^\d+$/.test(mfaCode)) {
-      const data = pendingUser;
+    if (!mfaCode || mfaCode.length !== 6 || !/^\d+$/.test(mfaCode)) {
+      setError('Verification code must be exactly 6 digits.');
+      triggerShake();
+      setLoading(false);
+      return;
+    }
+    try {
+      // Verify TOTP code server-side — never trust client-only validation
+      const data = await authMfaLogin(mfaToken, mfaCode);
       localStorage.setItem('tp_tokens', JSON.stringify({
         access_token: data.access_token,
         refresh_token: data.refresh_token,
       }));
       localStorage.setItem('tp_user', JSON.stringify(data.user));
       onLogin(data.user);
-    } else {
-      setError('Verification code must be exactly 6 digits.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid verification code.');
       triggerShake();
     }
     setLoading(false);

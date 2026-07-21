@@ -1,5 +1,16 @@
 from typing import List, Optional
-from pydantic import BaseModel
+import html, re
+from pydantic import BaseModel, field_validator
+
+def _sanitize_text(v: str) -> str:
+    """Strip HTML tags and escape special characters to prevent stored XSS."""
+    if not v:
+        return v
+    # Remove any HTML/script tags
+    v = re.sub(r'<[^>]+>', '', v)
+    # Escape remaining HTML special characters
+    return html.escape(v.strip())
+
 
 class StatusUpdate(BaseModel):
     status: str
@@ -69,14 +80,35 @@ class CaseCreateRequest(BaseModel):
     severity: Optional[str] = "Medium"
     assigned_to: Optional[str] = "Unassigned"
 
+    @field_validator('title', 'description', 'assigned_to', mode='before')
+    @classmethod
+    def sanitize_fields(cls, v):
+        if isinstance(v, str):
+            return _sanitize_text(v)
+        return v
+
 class CaseUpdateRequest(BaseModel):
     status: Optional[str] = None
     assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = None
     attachments: Optional[str] = None
 
+    @field_validator('assigned_to', 'resolution_notes', mode='before')
+    @classmethod
+    def sanitize_fields(cls, v):
+        if isinstance(v, str):
+            return _sanitize_text(v)
+        return v
+
 class CommentCreateRequest(BaseModel):
     comment: str
+
+    @field_validator('comment', mode='before')
+    @classmethod
+    def sanitize_comment(cls, v):
+        if isinstance(v, str):
+            return _sanitize_text(v)
+        return v
 
 class CopilotChatRequest(BaseModel):
     message: str

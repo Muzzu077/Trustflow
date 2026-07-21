@@ -7,10 +7,10 @@ function getStoredUser() {
 }
 
 export default function SettingsPage() {
-  const user = getStoredUser() || { display_name: 'Gadwal Muzammil', email: 'admin@trustflow.local', role: 'admin' };
+  const user = getStoredUser() || { display_name: 'Operator', email: 'operator@trustflow.local', role: 'user' };
   const navigate = useNavigate();
 
-  const [displayName, setDisplayName] = useState(user.display_name || user.email || 'Gadwal Muzammil');
+  const [displayName, setDisplayName] = useState(user.display_name || user.email || 'Operator');
   const [email] = useState(user.email || 'admin@trustflow.local');
   const [mfaEnabled, setMfaEnabled] = useState(true);
   const [notifyCritical, setNotifyCritical] = useState(true);

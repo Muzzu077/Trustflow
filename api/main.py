@@ -405,6 +405,40 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
+# ─── /api/v1/ → /api/ Path Alias ASGI Middleware ─────────────────────────────
+# The frontend API client uses the /api/v1/ prefix for all requests.
+# Versioned routers (auth, incidents, assets, cases, playbooks, admin, hunting,
+# health) are explicitly mounted at /api/v1/.  The many @app.get("/api/...")
+# inline endpoints in this file are registered only at /api/.
+#
+# This raw ASGI middleware transparently rewrites /api/v1/<path> → /api/<path>
+# BEFORE Starlette's router sees the request, so both versioned and legacy
+# handlers are reachable from the /api/v1/ base URL.
+class _ApiV1RewriteMiddleware:
+    """ASGI middleware: rewrites /api/v1/<x> scope paths to /api/<x>.
+
+    Runs before Starlette routing so @app.get('/api/...') handlers are
+    accessible from the /api/v1/ URL prefix used by the React frontend.
+    """
+    _PREFIX = b"/api/v1/"
+    _REPLACE = b"/api/"
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            raw = scope.get("raw_path", scope["path"].encode())
+            if raw.startswith(self._PREFIX):
+                new_raw = self._REPLACE + raw[len(self._PREFIX):]
+                new_path = new_raw.decode("utf-8")
+                scope = dict(scope)
+                scope["path"] = new_path
+                scope["raw_path"] = new_raw
+        await self._app(scope, receive, send)
+
+app.add_middleware(_ApiV1RewriteMiddleware)
+
 
 # ─── Request Metrics Middleware ──────────────────────────────────────────────
 @app.middleware("http")
@@ -3337,6 +3371,65 @@ def get_security_timeline_endpoint(current_user: User = Depends(get_current_user
             event["timestamp"] = event["timestamp"].isoformat()
 
     return {"data": valid_events[:150]}
+
+
+# ─── API v1 Route Aliases ─────────────────────────────────────────────────────
+# The frontend client calls /api/v1/* for every endpoint.  The versioned routers
+# (auth, incidents, assets, cases, playbooks, admin, health, etc.) are already
+# mounted at /api/v1/ explicitly.  The many inline @app.get("/api/...")  handlers
+# defined in this file are only at /api/.
+#
+# This block iterates over all registered routes after all handlers are defined
+# and re-registers any /api/<x> route that is NOT already at /api/v1/<x>,
+# making the entire API consistently available at both prefixes.
+
+def _register_v1_aliases():
+    """Register /api/v1/<x> aliases for all @app.get('/api/<x>') routes."""
+    from fastapi.routing import APIRoute
+    _API_PREFIX = "/api/"
+    _V1_PREFIX = "/api/v1/"
+
+    # Collect already-registered v1 paths to avoid duplicates
+    existing_v1 = {
+        r.path
+        for r in app.routes
+        if isinstance(r, APIRoute) and r.path.startswith(_V1_PREFIX)
+    }
+
+    # Also collect the /api/ routes that need v1 aliases
+    to_alias = [
+        r for r in list(app.routes)
+        if isinstance(r, APIRoute)
+        and r.path.startswith(_API_PREFIX)
+        and not r.path.startswith(_V1_PREFIX)
+    ]
+
+    added = 0
+    for route in to_alias:
+        # Build the v1 version of the path: /api/foo → /api/v1/foo
+        v1_path = _V1_PREFIX + route.path[len(_API_PREFIX):]
+        if v1_path in existing_v1:
+            continue  # Already registered — skip
+
+        app.add_api_route(
+            v1_path,
+            route.endpoint,
+            methods=route.methods,
+            response_model=route.response_model,
+            status_code=route.status_code,
+            tags=route.tags or [],
+            dependencies=route.dependencies,
+            summary=(route.summary or "") + " (v1 alias)",
+            include_in_schema=False,  # Hide aliases from OpenAPI docs
+            response_class=route.response_class,
+        )
+        existing_v1.add(v1_path)
+        added += 1
+
+    import logging
+    logging.getLogger(__name__).info(f"Registered {added} /api/v1/ route aliases.")
+
+_register_v1_aliases()
 
 
 if __name__ == "__main__":
