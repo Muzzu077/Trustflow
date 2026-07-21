@@ -405,39 +405,6 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
-# ─── /api/v1/ → /api/ Path Alias ASGI Middleware ─────────────────────────────
-# The frontend API client uses the /api/v1/ prefix for all requests.
-# Versioned routers (auth, incidents, assets, cases, playbooks, admin, hunting,
-# health) are explicitly mounted at /api/v1/.  The many @app.get("/api/...")
-# inline endpoints in this file are registered only at /api/.
-#
-# This raw ASGI middleware transparently rewrites /api/v1/<path> → /api/<path>
-# BEFORE Starlette's router sees the request, so both versioned and legacy
-# handlers are reachable from the /api/v1/ base URL.
-class _ApiV1RewriteMiddleware:
-    """ASGI middleware: rewrites /api/v1/<x> scope paths to /api/<x>.
-
-    Runs before Starlette routing so @app.get('/api/...') handlers are
-    accessible from the /api/v1/ URL prefix used by the React frontend.
-    """
-    _PREFIX = b"/api/v1/"
-    _REPLACE = b"/api/"
-
-    def __init__(self, app):
-        self._app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] in ("http", "websocket"):
-            raw = scope.get("raw_path", scope["path"].encode())
-            if raw.startswith(self._PREFIX):
-                new_raw = self._REPLACE + raw[len(self._PREFIX):]
-                new_path = new_raw.decode("utf-8")
-                scope = dict(scope)
-                scope["path"] = new_path
-                scope["raw_path"] = new_raw
-        await self._app(scope, receive, send)
-
-app.add_middleware(_ApiV1RewriteMiddleware)
 
 
 # ─── Request Metrics Middleware ──────────────────────────────────────────────

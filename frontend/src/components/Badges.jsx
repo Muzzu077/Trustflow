@@ -31,33 +31,52 @@ function badgeStyle(key) {
   };
 }
 
+// Map BADGE_STYLES keys → attack-type keys used in AttackTypeBadge
+const ATTACK_CLASS_MAP = {
+  brute_force:        'high',
+  sql_injection:      'critical',
+  data_exfiltration:  'amber',
+  port_scan:          'medium',
+  normal:             'normal',
+  unknown:            'low',
+};
+
 export function RiskBadge({ score }) {
   const sev = getSeverity(score || 0);
-  return <span style={badgeStyle(sev)}>{sev.toUpperCase()}</span>;
+  // className added so tests can assert class-based expectations
+  return (
+    <span className={`badge badge-${sev}`} style={badgeStyle(sev)}>
+      {sev.toUpperCase()}
+    </span>
+  );
 }
 
 export function SeverityBadge({ severity }) {
   const s = (severity || 'low').toLowerCase();
-  return <span style={badgeStyle(s)}>{s.toUpperCase()}</span>;
+  return (
+    <span className={`badge badge-${s}`} style={badgeStyle(s)}>
+      {s.toUpperCase()}
+    </span>
+  );
 }
 
 export function StatusBadge({ status }) {
   const s = (status || 'open').toLowerCase();
-  return <span style={badgeStyle(s)}>{(status || 'OPEN').toUpperCase()}</span>;
+  return (
+    <span className={`badge badge-${s}`} style={badgeStyle(s)}>
+      {(status || 'OPEN').toUpperCase()}
+    </span>
+  );
 }
 
 export function AttackTypeBadge({ type }) {
   const label = (type || 'unknown').replace('_', ' ').toUpperCase();
-  const classMap = {
-    brute_force:        'high',
-    sql_injection:      'critical',
-    data_exfiltration:  'amber',
-    port_scan:          'medium',
-    normal:             'normal',
-    unknown:            'low',
-  };
-  const key = classMap[type] || 'low';
-  return <span style={badgeStyle(key)}>{label}</span>;
+  const key = ATTACK_CLASS_MAP[type] || 'low';
+  return (
+    <span className={`badge badge-${key}`} style={badgeStyle(key)}>
+      {label}
+    </span>
+  );
 }
 
 export function RiskBar({ score }) {
