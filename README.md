@@ -2,15 +2,15 @@
 
 <div align="center">
 
-**Enterprise-grade multi-tenant SOC platform. Hybrid rule & signature threat detection, statistical UEBA profiling, unsupervised anomaly detection (Isolation Forest), SOAR automation, MITRE ATT&CK mapping, real-time attack graph, Kafka streaming, and SOC 2 / ISO 27001 compliance reports — all in one open-source platform.**
+**Multi-tenant B2B security operations platform. Hybrid YAML rule & signature threat detection, per-tenant statistical UEBA profiling, SOAR playbooks, MITRE ATT&CK mapping, real-time attack graph, and compliance reporting.**
 
 [![Python](https://img.shields.io/badge/Python-3.11+-blue?style=flat-square&logo=python)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-success?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue?style=flat-square&logo=postgresql)](https://postgresql.org)
 [![Redis](https://img.shields.io/badge/Redis-7-red?style=flat-square&logo=redis)](https://redis.io)
-[![CI](https://img.shields.io/github/actions/workflow/status/Muzzu077/Threat-Detection-and-Risk-Scoring/ci.yml?style=flat-square&label=CI)](https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring/actions)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/Muzzu077/Trustflow/ci.yml?style=flat-square&label=CI)](https://github.com/Muzzu077/Trustflow/actions)
+[![License](https://img.shields.io/badge/License-Proprietary-14110F?style=flat-square)](LICENSE)
 
 </div>
 
@@ -22,7 +22,7 @@ TrustFlow is an AI-powered cybersecurity operations platform that ingests your s
 
 It is designed as a proper multi-tenant SaaS: every tenant registers their **Applications**, generates **API keys** per application, and the entire data model — events, incidents, playbooks, alerts — is isolated by `tenant_id` + `application_id`.
 
-**The gap it fills:** Commercial SOC platforms (Splunk, CrowdStrike) cost $15 K–50 K/year. TrustFlow delivers comparable detection and automation at zero licensing cost.
+**The gap it fills:** Commercial SOC platforms often require expensive enterprise contracts and heavy deployment overhead. TrustFlow provides multi-tenant detection, triage, and automated response in a streamlined stack.
 
 ---
 
@@ -240,8 +240,8 @@ TrustFlow/
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring.git
-cd Threat-Detection-and-Risk-Scoring
+git clone https://github.com/Muzzu077/Trustflow.git
+cd Trustflow
 cp .env.example .env
 ```
 
@@ -539,8 +539,8 @@ TrustFlow ships as a standard Docker Compose stack. Any platform that can run Co
 ### Plain VPS
 
 ```bash
-git clone https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring.git
-cd Threat-Detection-and-Risk-Scoring
+git clone https://github.com/Muzzu077/Trustflow.git
+cd Trustflow
 cp .env.example .env          # fill in POSTGRES_PASSWORD + JWT_SECRET_KEY
 docker compose up -d --build
 docker compose exec api python -m src.bootstrap_admin --email admin@example.com
@@ -591,4 +591,5 @@ Set `TAXII_SERVER_URL` (and optionally `TAXII_USERNAME` / `TAXII_PASSWORD` / `TA
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Proprietary — Copyright (c) 2026 TrustFlow. All rights reserved. See [LICENSE](LICENSE).
+Third-party component licenses are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

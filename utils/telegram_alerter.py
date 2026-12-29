@@ -23,17 +23,16 @@ if sys.stderr.encoding != 'utf-8':
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ENV_PATH    = os.path.join(PROJECT_ROOT, '.env')
 
-# Initial env load at import
-load_dotenv(_ENV_PATH, override=True)
+# Initial env load (never override container/platform env vars)
+load_dotenv(_ENV_PATH, override=False)
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
 
 
-def _creds():
-    """Return (token, chat_id, api_url, proxies) fresh from .env on every call."""
-    load_dotenv(_ENV_PATH, override=True)
+def _creds(chat_id_override: str = None):
+    """Return (token, chat_id, api_url, proxies)."""
     token   = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
+    chat_id = (chat_id_override or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
     api_base = os.getenv("TELEGRAM_API_URL", "https://api.telegram.org/bot")
     api_url = f"{api_base}{token}"
     # Optional proxy for networks that block api.telegram.org
@@ -80,12 +79,9 @@ def _format_response_actions(response_actions: str) -> str:
     return '\n'.join(actions) if actions else '  ⏳ No actions taken yet'
 
 
-def send_alert(event: dict, incident_id: int, response_actions: str = '') -> bool:
-    """
-    Send a formatted critical alert to Telegram with inline action buttons.
-    Reads BOT_TOKEN and CHAT_ID from .env at call time.
-    """
-    token, chat_id, api_url, proxies = _creds()
+def send_alert(event: dict, incident_id: int, response_actions: str = '', chat_id_override: str = None) -> bool:
+    """Send a formatted critical alert to Telegram with inline action buttons."""
+    token, chat_id, api_url, proxies = _creds(chat_id_override=chat_id_override)
 
     if not token or not chat_id:
         print(f"⚠️  Telegram: BOT_TOKEN={bool(token)} CHAT_ID={bool(chat_id)} — skipping alert.")
@@ -129,17 +125,17 @@ def send_alert(event: dict, incident_id: int, response_actions: str = '') -> boo
         f"🕐 {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}"
     )
 
-    # Inline keyboard — Telegram only allows public HTTPS URLs in 'url' buttons.
-    # Use callback_data for all local/incident actions.
+    # Respect Telegram's 64-byte callback_data limit (important for IPv6)
+    block_cb = f"block_ip:{ip}:{incident_id}"[:64]
     inline_keyboard = {
         "inline_keyboard": [
             [
-                {"text": "🔒 Block IP",      "callback_data": f"block_ip:{ip}:{incident_id}"},
-                {"text": "✅ Mark Resolved", "callback_data": f"resolve:{incident_id}"},
+                {"text": "🔒 Block IP",      "callback_data": block_cb},
+                {"text": "✅ Mark Resolved", "callback_data": f"resolve:{incident_id}"[:64]},
             ],
             [
-                {"text": "📊 Details",       "callback_data": f"details:{incident_id}"},
-                {"text": "🤖 Run SOAR",      "callback_data": f"soar:{incident_id}"},
+                {"text": "📊 Details",       "callback_data": f"details:{incident_id}"[:64]},
+                {"text": "🤖 Run SOAR",      "callback_data": f"soar:{incident_id}"[:64]},
             ]
         ]
     }

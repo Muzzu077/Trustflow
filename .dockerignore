@@ -1,21 +1,35 @@
 # Virtual environments
 .venv/
+.venv-ci/
 venv/
 env/
 
 # Frontend (built separately in its own Dockerfile)
-frontend/node_modules/
-frontend/dist/
+frontend/
 
 # Git
 .git/
 .gitignore
 
-# IDE
+# IDE & agent config
 .vscode/
 .idea/
+.claude/
+.codex/
+.gemini/
+.code-review-graph/
+.mcp.json
 *.swp
 *.swo
+
+# CI / repo tooling
+.github/
+tests/
+.pytest_cache/
+examples/
+sdk/
+agents/
+get_tools.js
 
 # OS
 .DS_Store
@@ -26,23 +40,29 @@ __pycache__/
 *.pyc
 *.pyo
 
-# Database files
+# Local runtime data, logs & ML artifacts (mounted at runtime via volumes)
+data/
+models/
+logs_ingest/
 *.db
 *.db-shm
 *.db-wal
+*.pkl
+*.joblib
+*.keras
 security_events.db
 
-# Environment
+# Environment & secrets
 .env
-
-# Logs (generated at runtime)
-logs_ingest/*.csv
+.env.*
+gha-creds-*.json
 
 # Docker files (not needed inside container)
 docker-compose.yml
+docker-compose.dokploy.yml
+docker-compose.override.yml
 Dockerfile.backend
-frontend/Dockerfile.frontend
 
-# Docs
+# Docs & license
 *.md
 LICENSE

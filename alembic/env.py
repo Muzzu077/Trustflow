@@ -25,7 +25,7 @@ from src.database import Base
 target_metadata = Base.metadata
 
 # Configure Database URL dynamically from environment variables
-db_url = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trustflow")
+db_url = os.getenv("DATABASE_URL", "postgresql://trustflow@localhost:5432/trustflow")
 config.set_main_option("sqlalchemy.url", db_url)
 
 # other values from the config, defined by the needs of env.py,

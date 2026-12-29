@@ -9,7 +9,14 @@ from datetime import datetime
 
 from fastapi import Request, HTTPException
 
-from src.database import db, ApiKey, User
+from src.database import ApiKey, User
+import src.database as _db_mod
+
+db = _db_mod.db
+
+def _get_db():
+    return db
+
 from src import redis_cache
 
 # Per-key rate limit: 1000 requests / 60s window.
@@ -52,7 +59,8 @@ def get_api_key_user(request: Request) -> User:
     key_hash = hash_api_key(api_key)
     _enforce_rate_limit(key_hash)
 
-    session = db.Session()
+    session = _get_db().Session()
+
     try:
         ak = session.query(ApiKey).filter(
             ApiKey.key_hash == key_hash,

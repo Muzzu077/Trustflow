@@ -225,3 +225,18 @@ def graph_to_json(G) -> dict:
         "node_count": len(nodes),
         "link_count": len(links)
     }
+
+
+def build_attack_graph(db, tenant_id=None, user_role="user") -> dict:
+    events, _ = db.fetch_events_paginated(page=1, limit=500, min_risk=50, tenant_id=tenant_id, user_role=user_role)
+    G = build_graph(events)
+    if G is None:
+        return {"nodes": [], "links": [], "node_count": 0, "link_count": 0}
+    return graph_to_json(G)
+
+
+def find_attack_chains(events_or_graph=None) -> list:
+    if isinstance(events_or_graph, list):
+        return get_attack_chains(events_or_graph)
+    return []
+

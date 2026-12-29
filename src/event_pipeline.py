@@ -331,8 +331,10 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
     ts = _parse_sdk_timestamp(ev.get("timestamp", ""))
     country = _ip_to_country(ev.get("ip", ""))
 
-    # 1. Evaluate Rule Engine
-    rules_triggered = _rule_engine.evaluate(ev, db)
+    # 1. Evaluate Rule Engine (pass tenant_id for tenant-scoped stateful checks)
+    ev_ctx = dict(ev)
+    ev_ctx["tenant_id"] = tenant_id
+    rules_triggered = _rule_engine.evaluate(ev_ctx, db)
     severity_map = {"CRITICAL": 100.0, "HIGH": 75.0, "MEDIUM": 50.0, "LOW": 25.0}
     if rules_triggered:
         # Sort by severity descending to pick the highest one
@@ -348,8 +350,8 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
         explanation = f"SDK event from {ev.get('ip', 'unknown')} — {ev.get('action', 'unknown')} {ev.get('resource', '/')}"
         mitre_technique = ""
 
-    # 2. Evaluate Anomaly Score (Isolation Forest + Autoencoder + UEBA)
-    anomaly_score = get_anomaly_score(ev, db)
+    # 2. Evaluate Anomaly Score (UEBA + optional IsolationForest)
+    anomaly_score = get_anomaly_score(ev_ctx, db)
 
     # 3. Evaluate Threat Intelligence Correlation
     ti_res = correlate_threat_intel(ip=ev.get("ip"), db=db, tenant_id=tenant_id)
@@ -409,6 +411,13 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
         "threat_intel_score": threat_intel_score,
         "threat_intel_reason": threat_intel_reason,
         "response_actions": "",
+        "hostname": ev.get("hostname"),
+        "process_name": ev.get("process_name"),
+        "parent_process": ev.get("parent_process"),
+        "command_line": ev.get("command_line"),
+        "pid": ev.get("pid"),
+        "sha256": ev.get("sha256"),
+        "event_type": ev.get("event_type"),
         "tenant_id": tenant_id,
         "application_id": application_id,
     }
@@ -543,3 +552,34 @@ def process_sdk_event(ev: dict, tenant_id: int, application_id, db) -> tuple:
             pass
 
     return event_id, incident_id, live_payload
+
+
+def process_sdk_batch(events: list, tenant_id: int = None, application_id: int = None, db = None) -> dict:
+    if db is None:
+        from src.database import db as global_db
+        db = global_db
+    ingested = 0
+    incidents_created = 0
+    live_payloads = []
+    for ev in events:
+        try:
+            eid, inc_id, live_payload = process_sdk_event(ev, tenant_id=tenant_id, application_id=application_id, db=db)
+            if eid:
+                ingested += 1
+            if inc_id:
+                incidents_created += 1
+            if live_payload:
+                live_payloads.append(live_payload)
+        except Exception as ex:
+            import logging
+            logging.getLogger(__name__).warning("process_sdk_batch skipped failing event: %s", ex)
+    return {
+        "status": "success",
+        "ingested_count": ingested,
+        "incidents_created_count": incidents_created,
+        "processed_events": ingested,
+        "live_payloads": live_payloads,
+    }
+
+
+

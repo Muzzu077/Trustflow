@@ -58,12 +58,12 @@ def test_discovery_fallback():
     assert get_cloud_provider("138.68.68.68") == "DigitalOcean"
     assert get_cloud_provider("invalid-ip") == "Unknown"
     
-    # Test simulated fallback discovery
-    assets = discover_assets("company.com")
-    assert len(assets) >= 5
-    assert any(a["domain"] == "api.company.com" for a in assets)
-    assert any(a["domain"] == "admin.company.com" for a in assets)
-    assert assets[0]["whois_data"]["registrar"] == "NameCheap, Inc."
+    # Discovery must NOT fabricate fake subdomains (e.g. 192.168.1.1 / NameCheap)
+    assets = discover_assets("company.invalid")
+    assert isinstance(assets, list)
+    for asset in assets:
+        assert asset.get("ip_address") != "192.168.1.1"
+        assert (asset.get("whois_data") or {}).get("registrar") != "NameCheap, Inc."
 
 def test_scanner_findings():
     """Test that scanner engines return properly structured findings."""

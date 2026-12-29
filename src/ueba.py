@@ -20,7 +20,14 @@ import threading
 from datetime import datetime
 from typing import List, Dict, Optional
 import redis
-from src.database import db
+import src.database as _db_mod
+
+db = _db_mod.db
+
+def _get_db():
+    import api.main as _main_mod
+    return getattr(_main_mod, "db", None) or getattr(_db_mod, "db", None)
+
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
 UEBA_BASELINE_FILE = os.path.join(DATA_DIR, 'ueba_baselines.json')
@@ -78,20 +85,23 @@ class UEBAEngine:
         except Exception as e:
             print(f"⚠️  Failed to load UEBA JSON backup: {e}")
 
+    def _profile_key(self, user: str, tenant_id: int = None) -> str:
+        scope = str(tenant_id) if tenant_id is not None else "global"
+        return f"{scope}:{user}"
+
     def _save_baselines(self, user: str, tenant_id: int = None):
-        """Cache baselines in Redis and queue them in set for periodic flush."""
-        baseline = self.baselines[user]
-        # Clean defaults out of json dump serialization
+        """Cache tenant-scoped baselines in Redis and queue for periodic flush."""
+        pkey = self._profile_key(user, tenant_id)
+        baseline = self.baselines[pkey]
         if self.use_redis:
             try:
-                self.redis.set(f"tf:ueba:profile:{user}", json.dumps(baseline, default=str))
-                self.redis.sadd("tf:ueba:dirty_users", user)
+                self.redis.set(f"tf:ueba:profile:{pkey}", json.dumps(baseline, default=str))
+                self.redis.sadd("tf:ueba:dirty_users", pkey)
                 if tenant_id is not None:
-                    self.redis.set(f"tf:ueba:tenant:{user}", str(tenant_id))
+                    self.redis.set(f"tf:ueba:tenant:{pkey}", str(tenant_id))
             except Exception as e:
                 print(f"⚠️  Redis UEBA save error: {e}")
         else:
-            # Synchronous fallback to flat file
             try:
                 os.makedirs(DATA_DIR, exist_ok=True)
                 with open(UEBA_BASELINE_FILE, 'w') as f:
@@ -108,33 +118,34 @@ class UEBAEngine:
             if not self.use_redis:
                 continue
             try:
-                dirty_users = self.redis.smembers("tf:ueba:dirty_users")
-                if not dirty_users:
+                dirty_keys = self.redis.smembers("tf:ueba:dirty_users")
+                if not dirty_keys:
                     continue
-                for user in list(dirty_users):
-                    profile_json = self.redis.get(f"tf:ueba:profile:{user}")
-                    tenant_str = self.redis.get(f"tf:ueba:tenant:{user}")
+                for pkey in list(dirty_keys):
+                    profile_json = self.redis.get(f"tf:ueba:profile:{pkey}")
+                    tenant_str = self.redis.get(f"tf:ueba:tenant:{pkey}")
                     tenant_id = int(tenant_str) if tenant_str else None
+                    user = pkey.split(":", 1)[1] if ":" in pkey else pkey
                     if profile_json:
                         profile_data = json.loads(profile_json)
                         db.save_ueba_profile(user, profile_data, tenant_id=tenant_id)
-                        self.redis.srem("tf:ueba:dirty_users", user)
+                        self.redis.srem("tf:ueba:dirty_users", pkey)
             except Exception as e:
                 print(f"⚠️  UEBA database flush failed: {e}")
 
-    def _get_user_baseline(self, user: str) -> dict:
-        if user not in self.baselines:
+    def _get_user_baseline(self, user: str, tenant_id: int = None) -> dict:
+        pkey = self._profile_key(user, tenant_id)
+        if pkey not in self.baselines:
             if self.use_redis:
                 try:
-                    cached = self.redis.get(f"tf:ueba:profile:{user}")
+                    cached = self.redis.get(f"tf:ueba:profile:{pkey}")
                     if cached:
-                        self.baselines[user] = json.loads(cached)
-                        return self.baselines[user]
+                        self.baselines[pkey] = json.loads(cached)
+                        return self.baselines[pkey]
                 except Exception:
                     pass
-            
-            # Initialize baseline structure
-            self.baselines[user] = {
+
+            self.baselines[pkey] = {
                 "login_hours":        {},
                 "hour_distribution":  {},
                 "avg_hour":           12.0,
@@ -149,9 +160,8 @@ class UEBAEngine:
                 "last_country":       None,
                 "last_login_ts":      None,
             }
-        
-        # Ensure all required keys exist to avoid missing attributes
-        bl = self.baselines[user]
+
+        bl = self.baselines[pkey]
         for key in ["login_hours", "countries", "ip_subnets", "resources", "roles", "resource_counts", "action_counts", "hour_distribution"]:
             if key not in bl:
                 bl[key] = {}
@@ -357,7 +367,8 @@ class UEBAEngine:
         if not user:
             return []
 
-        baseline = self._get_user_baseline(user)
+        pkey = self._profile_key(user, tenant_id)
+        baseline = self._get_user_baseline(user, tenant_id=tenant_id)
         anomalies = []
 
         # Run detectors
@@ -375,16 +386,17 @@ class UEBAEngine:
         # Update baseline with this event
         self._update_baseline(baseline, hour, resource, action, country, ip, ts)
 
-        self.baselines[user] = baseline
+        self.baselines[pkey] = baseline
         self._save_baselines(user, tenant_id=tenant_id)
 
         return anomalies
 
-    def get_user_profile(self, user: str) -> dict:
-        """Return the baseline profile for a user."""
-        bl = self._get_user_baseline(user)
+    def get_user_profile(self, user: str, tenant_id: int = None) -> dict:
+        """Return the tenant-scoped baseline profile for a user."""
+        bl = self._get_user_baseline(user, tenant_id=tenant_id)
         return {
             "user":         user,
+            "tenant_id":    tenant_id,
             "event_count":  bl.get("event_count", 0),
             "avg_hour":     bl.get("avg_hour", None),
             "std_hour":     bl.get("std_hour", None),
@@ -396,16 +408,28 @@ class UEBAEngine:
             "last_login":    bl.get("last_login_ts"),
         }
 
-    def get_all_profiles(self) -> List[dict]:
-        """Return all user profiles."""
-        if self.use_redis:
-            try:
-                # Query all profiles from DB to make sure we return all profiles
-                profiles = db.fetch_all_ueba_profiles()
-                return [self.get_user_profile(user) for user, _ in profiles]
-            except Exception:
-                pass
-        return [self.get_user_profile(u) for u in self.baselines.keys()]
+    def get_all_profiles(self, tenant_id: int = None) -> List[dict]:
+        """Return user profiles scoped to tenant_id (None = admin all)."""
+        try:
+            profiles = db.fetch_all_ueba_profiles(tenant_id=tenant_id, user_role=("admin" if tenant_id is None else "user"))
+            if profiles:
+                return [self.get_user_profile(user, tenant_id=tenant_id) for user, _ in profiles]
+        except Exception:
+            pass
+        prefix = f"{tenant_id}:" if tenant_id is not None else None
+        out = []
+        for pkey in self.baselines.keys():
+            if prefix is not None:
+                if pkey.startswith(prefix):
+                    out.append(self.get_user_profile(pkey.split(":", 1)[1], tenant_id=tenant_id))
+            else:
+                if ":" in pkey:
+                    sc, usr = pkey.split(":", 1)
+                    tid = int(sc) if sc.isdigit() else None
+                    out.append(self.get_user_profile(usr, tenant_id=tid))
+                else:
+                    out.append(self.get_user_profile(pkey, tenant_id=None))
+        return out
 
     def shutdown(self):
         self._shutdown = True
@@ -422,9 +446,9 @@ def analyze_event_ueba(event: dict) -> List[dict]:
     return _ueba.analyze(event)
 
 
-def get_user_profile(user: str) -> dict:
-    return _ueba.get_user_profile(user)
+def get_user_profile(user: str, tenant_id: int = None) -> dict:
+    return _ueba.get_user_profile(user, tenant_id=tenant_id)
 
 
-def get_all_profiles() -> List[dict]:
-    return _ueba.get_all_profiles()
+def get_all_profiles(tenant_id: int = None) -> List[dict]:
+    return _ueba.get_all_profiles(tenant_id=tenant_id)

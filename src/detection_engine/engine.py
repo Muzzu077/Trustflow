@@ -1,5 +1,7 @@
 import os
 import re
+import threading
+import urllib.parse
 import yaml
 from datetime import datetime, timedelta
 
@@ -10,6 +12,7 @@ class RuleEngine:
         self.rules_dir = rules_dir
         self.rules = {}
         self.rule_mtimes = {}
+        self._lock = threading.RLock()
         self.load_rules()
 
     def load_rules(self):
@@ -74,8 +77,9 @@ class RuleEngine:
             need_reload = True
 
         if need_reload:
-            print("🔄 Detection rules change detected. Hot reloading rules...")
-            self.load_rules()
+            with self._lock:
+                print("🔄 Detection rules change detected. Hot reloading rules...")
+                self.load_rules()
 
     def evaluate(self, event: dict, db=None) -> list:
         """
@@ -125,11 +129,17 @@ class RuleEngine:
         field = cond.get('field')
         operator = cond.get('operator', 'contains')
         
-        # Get raw value from event
+        # Get raw value from event; URL-decode resource/command_line to catch %3Cscript / encoded SQLi
         val = event.get(field)
         if val is None:
             return False
-        val_str = str(val).lower()
+        raw_str = str(val)
+        if field in ('resource', 'command_line', 'action'):
+            try:
+                raw_str = urllib.parse.unquote(raw_str)
+            except Exception:
+                pass
+        val_str = raw_str.lower()
 
         if operator == 'contains':
             target = cond.get('value', '').lower()
@@ -178,17 +188,21 @@ class RuleEngine:
         if not group_val:
             return False
 
-        # Query database for matching events
+        # Query database for matching events (STRICTLY tenant-scoped!)
         from src.database import LogEvent
-        session = db.Session()
+        ts_session_factory = getattr(db, 'TsSession', db.Session)
+        session = ts_session_factory()
         try:
             start_time = datetime.utcnow() - delta
-            
+
             # Count historical events matching the aggregation criteria
             query = session.query(LogEvent).filter(
                 getattr(LogEvent, group_by) == group_val,
                 LogEvent.timestamp >= start_time
             )
+            tenant_id = event.get('tenant_id')
+            if tenant_id is not None:
+                query = query.filter(LogEvent.tenant_id == tenant_id)
 
             # Apply additional filters
             if field == 'status' and value == 'failure':

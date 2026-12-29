@@ -23,7 +23,11 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from src.net_safety import validate_outbound_url, is_public_ip, NoRedirectHandler
+
 logger = logging.getLogger("trustflow.asm.scanner")
+
+_SAFE_OPENER = urllib.request.build_opener(NoRedirectHandler())
 
 TIMEOUT = 5  # seconds for all network operations
 
@@ -55,12 +59,16 @@ def _finding(title, severity, cvss, tool, *, cve=None, cwe=None,
 
 
 def _http_get(url: str, timeout: int = TIMEOUT):
-    """Safe HTTP GET returning (status, headers_dict, body_snippet)."""
+    """SSRF-guarded HTTP GET (no redirect following) returning (status, headers, body)."""
+    ok, reason = validate_outbound_url(url)
+    if not ok:
+        logger.warning(f"SSRF guard blocked GET {url}: {reason}")
+        return None, {}, ""
     req = urllib.request.Request(url, headers={
         "User-Agent": "TrustFlow-Security-Scanner/1.0",
     })
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _SAFE_OPENER.open(req, timeout=timeout) as resp:
             hdrs = dict(resp.info())
             body = resp.read(8192).decode("utf-8", errors="ignore")
             return resp.status, hdrs, body
@@ -73,12 +81,16 @@ def _http_get(url: str, timeout: int = TIMEOUT):
 
 
 def _http_head(url: str, timeout: int = TIMEOUT):
-    """Safe HTTP HEAD returning (status, headers_dict)."""
+    """SSRF-guarded HTTP HEAD (no redirect following) returning (status, headers)."""
+    ok, reason = validate_outbound_url(url)
+    if not ok:
+        logger.warning(f"SSRF guard blocked HEAD {url}: {reason}")
+        return None, {}
     req = urllib.request.Request(url, headers={
         "User-Agent": "TrustFlow-Security-Scanner/1.0",
     }, method="HEAD")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _SAFE_OPENER.open(req, timeout=timeout) as resp:
             return resp.status, dict(resp.info())
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers) if e.headers else {}
@@ -306,7 +318,7 @@ def scan_secrets(content: str, url: str, path: str, domain: str, headers: dict) 
     findings = []
     headers_raw = _headers_str(headers)
     for secret_type, (pattern, severity, cvss, cwe) in SECRET_PATTERNS.items():
-        matches = re.findall(pattern, content, re.IGNORECASE if "password" in secret_type else 0)
+        matches = re.findall(pattern, content, re.IGNORECASE if "password" in secret_type.lower() else 0)
         if matches:
             # Mask the secret for safety in findings
             masked_matches = []
@@ -351,7 +363,14 @@ def check_exposed_files(domain: str) -> List[Dict[str, Any]]:
                 if status is None:
                     continue
 
-                if status == 200 and len(body.strip()) > 10:
+                body_lower = body.lower().lstrip()
+                content_type = {k.lower(): v for k, v in headers.items()}.get("content-type", "").lower()
+                is_spa_html = (
+                    ("text/html" in content_type or body_lower.startswith(("<!doctype html", "<html")))
+                    and not path.endswith((".html", ".htm"))
+                    and any(ext in path for ext in (".env", ".git", ".sql", ".bak", ".json", ".yml", ".yaml", ".xml", ".htaccess", ".ini", ".conf"))
+                )
+                if status == 200 and len(body.strip()) > 10 and not is_spa_html:
                     snippet = body[:500]
                     # Log file exposure finding
                     findings.append(_finding(
@@ -597,11 +616,17 @@ def check_ssl_tls(domain: str) -> List[Dict[str, Any]]:
         cn = subject.get("commonName", "")
         all_names = [cn] + san_list
 
-        hostname_match = any(
-            domain == name or
-            (name.startswith("*.") and domain.endswith(name[1:]))
-            for name in all_names
-        )
+        def _match_cert_name(host: str, cert_name: str) -> bool:
+            h = host.lower().rstrip(".")
+            n = cert_name.lower().rstrip(".")
+            if h == n:
+                return True
+            if n.startswith("*."):
+                suffix = n[1:]  # ".example.com"
+                return h.endswith(suffix) and h.count(".") == suffix.count(".")
+            return False
+
+        hostname_match = any(_match_cert_name(domain, name) for name in all_names)
         if not hostname_match:
             findings.append(_finding(
                 title="SSL Certificate Hostname Mismatch",
@@ -639,7 +664,7 @@ def check_ssl_tls(domain: str) -> List[Dict[str, Any]]:
 # 5. TECHNOLOGY DETECTION
 # ═══════════════════════════════════════════════════════════════════
 
-TECH_SIGNATURES = {
+TECH_SIGNATURES = [
     # (regex_pattern, tech_name, category)
     (r"wp-content|wp-includes|wordpress", "WordPress", "CMS"),
     (r"drupal", "Drupal", "CMS"),
@@ -653,7 +678,7 @@ TECH_SIGNATURES = {
     (r"jquery", "jQuery", "Library"),
     (r"bootstrap", "Bootstrap", "CSS Framework"),
     (r"tailwindcss|tailwind", "Tailwind CSS", "CSS Framework"),
-}
+]
 
 
 def parse_semver(version_str: str) -> tuple:
@@ -852,7 +877,9 @@ def detect_technologies(domain: str) -> List[Dict[str, Any]]:
 # ═══════════════════════════════════════════════════════════════════
 
 def detect_http_banner(ip: str, port: int) -> tuple:
-    """Attempts to read HTTP banner and headers from a port."""
+    """Attempts to read HTTP banner and headers from a public IP port."""
+    if not is_public_ip(ip):
+        return None, None
     scheme = "https" if port in (443, 8443) else "http"
     url = f"{scheme}://{ip}:{port}/"
     try:
@@ -861,14 +888,14 @@ def detect_http_banner(ip: str, port: int) -> tuple:
             headers={"User-Agent": "TrustFlow-Security-Scanner/1.0"},
             method="HEAD",
         )
-        with urllib.request.urlopen(req, timeout=3.0) as response:
+        with _SAFE_OPENER.open(req, timeout=3.0) as response:
             headers = dict(response.info())
             server = headers.get("Server") or headers.get("server")
             return server, headers
     except Exception:
         try:
             with socket.create_connection((ip, port), timeout=2.0) as sock:
-                sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                sock.sendall(b"GET / HTTP/1.1\r\nHost: " + ip.encode("ascii", errors="ignore") + b"\r\n\r\n")
                 banner = sock.recv(1024).decode("utf-8", errors="ignore")
                 for line in banner.splitlines():
                     if line.lower().startswith("server:"):
@@ -879,9 +906,9 @@ def detect_http_banner(ip: str, port: int) -> tuple:
 
 
 def run_port_scan(ip: str) -> List[Dict[str, Any]]:
-    """Lightweight port scan on the target IP."""
+    """Lightweight port scan on a verified public target IP only."""
     open_ports = []
-    if not ip or ip == "Unknown":
+    if not ip or ip == "Unknown" or not is_public_ip(ip):
         return open_ports
 
     for port, service in COMMON_PORTS.items():

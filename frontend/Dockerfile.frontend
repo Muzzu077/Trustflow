@@ -8,9 +8,7 @@ ARG VITE_API_URL=http://localhost:8000
 ENV VITE_API_URL=$VITE_API_URL
 
 COPY package*.json ./
-# react-simple-maps@3 declares peer react ^16-18 but works with react 19;
-# keep --legacy-peer-deps until upstream releases v4.
-RUN npm ci --ignore-scripts --legacy-peer-deps
+RUN npm ci --ignore-scripts
 
 COPY . .
 RUN npm run build

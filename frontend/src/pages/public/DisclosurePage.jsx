@@ -31,7 +31,7 @@ export default function DisclosurePage() {
       <h2>How to report</h2>
       <ol>
         <li>Email <a href="mailto:security@trustflow.dev">security@trustflow.dev</a> with the vulnerability details, reproduction steps, and your recommended severity.</li>
-        <li>Optional: encrypt with our PGP key (fingerprint published in <a href="/.well-known/security.txt">/.well-known/security.txt</a>).</li>
+        <li>See our RFC 9116 contact metadata at <a href="/.well-known/security.txt">/.well-known/security.txt</a>.</li>
         <li>Give us reasonable time to fix — see SLAs below — before public disclosure.</li>
       </ol>
 

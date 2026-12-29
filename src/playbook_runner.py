@@ -17,43 +17,30 @@ Step types:
     - delay               params: {seconds: int}  (capped at 5s in-line)
 """
 import json
-import ipaddress
-import socket
+import re
 import time
 from datetime import datetime
-from urllib.parse import urlparse
 import requests
+
+from src.net_safety import validate_outbound_url
+
+_PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+_SAFE_TEMPLATE_KEYS = {
+    "incident_id", "user", "ip", "action", "resource",
+    "status", "risk_score", "attack_type", "country", "explanation",
+}
 
 
 def _is_url_allowed(url: str) -> tuple:
-    """SSRF guard for webhook steps. Returns (allowed, reason).
+    """SSRF guard for webhook steps. Returns (allowed, reason)."""
+    return validate_outbound_url(url)
 
-    Rejects non-http(s) schemes and any URL whose host resolves to a
-    private, loopback, link-local, reserved, or multicast address
-    (covers 127.0.0.1, RFC1918 ranges, and cloud metadata 169.254.169.254).
-    """
-    try:
-        parsed = urlparse(url)
-    except Exception:
-        return False, "invalid url"
-    if parsed.scheme not in ("http", "https"):
-        return False, f"blocked scheme: {parsed.scheme or 'none'}"
-    host = parsed.hostname
-    if not host:
-        return False, "missing host"
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except Exception:
-        return False, f"unresolvable host: {host}"
-    for info in infos:
-        try:
-            addr = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            continue
-        if (addr.is_private or addr.is_loopback or addr.is_link_local
-                or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
-            return False, f"blocked private address: {addr}"
-    return True, "ok"
+
+def _render_template(template: str, event: dict, incident_id: int) -> str:
+    """Safe placeholder substitution — prevents str.format attribute traversal."""
+    ctx = {k: str(event.get(k, "")) for k in _SAFE_TEMPLATE_KEYS if k != "incident_id"}
+    ctx["incident_id"] = str(incident_id)
+    return _PLACEHOLDER_RE.sub(lambda m: ctx.get(m.group(1), m.group(0)), template)
 
 
 def _csv_to_list(s: str) -> list:
@@ -83,16 +70,17 @@ def _exec_step(step: dict, event: dict, incident_id: int, db, prefs) -> dict:
     params = step.get("params", {}) or {}
     t0 = time.time()
 
+    tenant_id = event.get("tenant_id")
     try:
         if stype == "block_ip":
             from src.response_engine import block_ip
-            r = block_ip(event.get("ip", ""))
+            r = block_ip(event.get("ip", ""), tenant_id=tenant_id)
             ok = r.get("status") in ("success", "blocked", "already_blocked")
             return _result(stype, ok, f"{r.get('status')}: {event.get('ip')}", t0)
 
         if stype == "disable_account":
             from src.response_engine import disable_account
-            r = disable_account(event.get("user", ""))
+            r = disable_account(event.get("user", ""), tenant_id=tenant_id)
             ok = r.get("status") in ("success", "disabled", "already_disabled")
             return _result(stype, ok, f"{r.get('status')}: {event.get('user')}", t0)
 
@@ -117,24 +105,20 @@ def _exec_step(step: dict, event: dict, incident_id: int, db, prefs) -> dict:
             headers = params.get("headers") or {"Content-Type": "application/json"}
             template = params.get("body_template")
             if template:
-                # Substitute {var} placeholders
-                try:
-                    body = template.format(**event, incident_id=incident_id)
-                except Exception:
-                    body = template
+                body = _render_template(template, event, incident_id)
             else:
                 body = json.dumps({"event": event, "incident_id": incident_id})
             try:
                 r = requests.request(method, url, data=body, headers=headers,
-                                     timeout=5, allow_redirects=False)
+                                     timeout=5, allow_redirects=False, verify=True)
                 return _result(stype, r.status_code < 400, f"HTTP {r.status_code}", t0)
             except Exception as e:
-                return _result(stype, False, str(e), t0)
+                return _result(stype, False, f"webhook failed: {type(e).__name__}", t0)
 
         if stype == "set_incident_status":
             status = params.get("status", "INVESTIGATING")
             try:
-                db.update_incident_status(incident_id, status, "playbook")
+                db.update_incident_status(incident_id, status, "playbook", tenant_id=tenant_id)
                 return _result(stype, True, f"status → {status}", t0)
             except Exception as e:
                 return _result(stype, False, str(e), t0)
@@ -179,9 +163,11 @@ def run_matching_playbooks(event: dict, incident_id: int, tenant_id: int,
             steps = json.loads(pb.steps or "[]")
         except Exception:
             continue
+        ev = dict(event)
+        ev["tenant_id"] = tenant_id
         run_log = []
         for step in steps:
-            run_log.append(_exec_step(step, event, incident_id, db, prefs))
+            run_log.append(_exec_step(step, ev, incident_id, db, prefs))
         executed.append({
             "playbook_id":   pb.id,
             "playbook_name": pb.name,

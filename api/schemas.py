@@ -1,6 +1,8 @@
 from typing import List, Optional
 import html, re
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def _sanitize_text(v: str) -> str:
     """Strip HTML tags and escape special characters to prevent stored XSS."""
@@ -31,13 +33,38 @@ class LogBatchSchema(BaseModel):
     events: List[LogEventSchema]
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    display_name: Optional[str] = ""
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., max_length=128)
+    display_name: Optional[str] = Field("", max_length=120)
+
+    @field_validator('email', mode='before')
+    @classmethod
+    def normalize_email(cls, v):
+        if isinstance(v, str):
+            v = v.strip().lower()
+            if not _EMAIL_RE.match(v):
+                raise ValueError("Invalid email address")
+        return v
+
+    @field_validator('display_name', mode='before')
+    @classmethod
+    def sanitize_display_name(cls, v):
+        if isinstance(v, str):
+            return _sanitize_text(v)
+        return v
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., max_length=128)
+
+    @field_validator('email', mode='before')
+    @classmethod
+    def normalize_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
+class MfaSetupRequest(BaseModel):
+    password: Optional[str] = Field(None, max_length=128)
+    code: Optional[str] = Field(None, max_length=16)
 
 class MfaVerifyRequest(BaseModel):
     code: str
@@ -63,22 +90,22 @@ class EdrEventSchema(BaseModel):
     event_type: str
 
 class EdrBatch(BaseModel):
-    events: List[EdrEventSchema]
+    events: List[EdrEventSchema] = Field(..., max_length=500)
 
 class AssetCreateRequest(BaseModel):
-    hostname: str
-    ip_address: str
-    owner: Optional[str] = "Unknown"
-    environment: Optional[str] = "Production"
-    criticality: Optional[str] = "Medium"
-    asset_type: Optional[str] = "server"
-    tags: Optional[str] = ""
+    hostname: str = Field(..., min_length=1, max_length=255)
+    ip_address: str = Field(..., min_length=3, max_length=64)
+    owner: Optional[str] = Field("Unknown", max_length=120)
+    environment: Optional[str] = Field("Production", max_length=64)
+    criticality: Optional[str] = Field("Medium", max_length=32)
+    asset_type: Optional[str] = Field("server", max_length=64)
+    tags: Optional[str] = Field("", max_length=512)
 
 class CaseCreateRequest(BaseModel):
-    title: str
-    description: Optional[str] = ""
-    severity: Optional[str] = "Medium"
-    assigned_to: Optional[str] = "Unassigned"
+    title: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = Field("", max_length=4000)
+    severity: Optional[str] = Field("Medium", max_length=32)
+    assigned_to: Optional[str] = Field("Unassigned", max_length=120)
 
     @field_validator('title', 'description', 'assigned_to', mode='before')
     @classmethod
@@ -88,12 +115,12 @@ class CaseCreateRequest(BaseModel):
         return v
 
 class CaseUpdateRequest(BaseModel):
-    status: Optional[str] = None
-    assigned_to: Optional[str] = None
-    resolution_notes: Optional[str] = None
-    attachments: Optional[str] = None
+    status: Optional[str] = Field(None, max_length=40)
+    assigned_to: Optional[str] = Field(None, max_length=120)
+    resolution_notes: Optional[str] = Field(None, max_length=4000)
+    attachments: Optional[str] = Field(None, max_length=1000)
 
-    @field_validator('assigned_to', 'resolution_notes', mode='before')
+    @field_validator('status', 'assigned_to', 'resolution_notes', 'attachments', mode='before')
     @classmethod
     def sanitize_fields(cls, v):
         if isinstance(v, str):
@@ -117,16 +144,16 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: Optional[str] = None
 
 class CreateApiKeyRequest(BaseModel):
-    name: Optional[str] = "Default"
+    name: Optional[str] = Field("Default", max_length=120)
     application_id: Optional[int] = None
 
 class CreateApplicationRequest(BaseModel):
-    name: str
-    description: Optional[str] = ""
-    environment: Optional[str] = "production"
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field("", max_length=500)
+    environment: Optional[str] = Field("production", max_length=32)
 
 class UpdateApplicationRequest(BaseModel):
     name: Optional[str] = None
@@ -143,10 +170,13 @@ class NotificationPrefsRequest(BaseModel):
     enable_email: Optional[bool] = None
     min_severity: Optional[str] = None
     siem_type:   Optional[str] = None
+    siem_provider: Optional[str] = None
     siem_url:    Optional[str] = None
+    siem_endpoint: Optional[str] = None
     siem_token:  Optional[str] = None
     siem_index:  Optional[str] = None
     enable_siem: Optional[bool] = None
+
 
 class NotificationTestRequest(BaseModel):
     channel: str
@@ -183,3 +213,15 @@ class IngestEvent(BaseModel):
     action: str
     status: str
     resource: str
+
+class IngestBatch(BaseModel):
+    events: List[IngestEvent]
+
+class AsmScanRequest(BaseModel):
+    target_domain: str
+
+class AsmScheduleRequest(BaseModel):
+    target_domain: str
+    frequency: Optional[str] = "weekly"
+
+

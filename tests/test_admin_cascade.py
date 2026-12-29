@@ -50,7 +50,8 @@ def client(monkeypatch):
     monkeypatch.setattr(api_main, "db", tdb)
 
     from api.main import app
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, raise_server_exceptions=True)
+
 
 
 def _register(client, email):

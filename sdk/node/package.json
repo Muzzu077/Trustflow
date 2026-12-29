@@ -9,7 +9,8 @@
   },
   "files": [
     "src/",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "keywords": [
     "trustflow",
@@ -24,15 +25,15 @@
     "risk-scoring"
   ],
   "author": "Muzammil",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring.git",
+    "url": "git+https://github.com/Muzzu077/Trustflow.git",
     "directory": "sdk/node"
   },
-  "homepage": "https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring#readme",
+  "homepage": "https://github.com/Muzzu077/Trustflow#readme",
   "bugs": {
-    "url": "https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring/issues"
+    "url": "https://github.com/Muzzu077/Trustflow/issues"
   },
   "engines": {
     "node": ">=18.0.0"

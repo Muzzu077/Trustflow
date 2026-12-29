@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs, unquote
 
 log = logging.getLogger("schema_repair")
 if not log.handlers:
@@ -35,25 +35,25 @@ REPAIR_STATEMENTS = [
     "ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
     "ALTER TABLE cases ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
     "ALTER TABLE case_comments ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
-    "ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS tenant_id INTEGER",
-    "ALTER TABLE api_settings ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
-    "ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
-    "ALTER TABLE soar_playbooks ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
-    "ALTER TABLE soar_action_logs ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
-    "ALTER TABLE mitre_mappings ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE iocs ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
+    "ALTER TABLE assets ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES users(id)",
 ]
 
 
 def _parse_url(url: str) -> dict:
-    """Convert postgresql://user:pass@host:port/db → connect kwargs."""
+    """Convert postgresql://user:pass@host:port/db → connect kwargs (supports URL-encoded creds + sslmode)."""
     u = urlparse(url)
-    return {
+    kwargs = {
         "host":     u.hostname,
         "port":     u.port or 5432,
-        "user":     u.username,
-        "password": u.password,
+        "user":     unquote(u.username) if u.username else None,
+        "password": unquote(u.password) if u.password else None,
         "dbname":   (u.path or "/").lstrip("/") or "postgres",
     }
+    qs = parse_qs(u.query or "")
+    if qs.get("sslmode"):
+        kwargs["sslmode"] = qs["sslmode"][0]
+    return kwargs
 
 
 def run() -> None:
@@ -61,7 +61,7 @@ def run() -> None:
     if not url:
         log.info("DATABASE_URL not set; skipping schema repair.")
         return
-    if not url.startswith(("postgresql://", "postgres://")):
+    if not url.startswith(("postgresql://", "postgresql+psycopg2://", "postgres://")):
         log.info("DATABASE_URL is not Postgres (got %r); skipping schema repair.", url.split(":", 1)[0])
         return
 

@@ -4,7 +4,7 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   BarChart, Bar, Cell, RadarChart, PolarGrid, PolarAngleAxis, Radar
 } from 'recharts';
-import { fetchStats, fetchEvents, fetchIncidents, fetchGeoDistribution, fetchMttdMttr, fetchQueueStatus, fetchAsmScans, apiBase } from '../api/client';
+import { fetchStats, fetchEvents, fetchIncidents, fetchGeoDistribution, fetchMttdMttr, fetchQueueStatus, fetchAsmScans, fetchHealthReady, uploadLogsCsv } from '../api/client';
 import { getSeverity, formatDateTime } from '../utils/helpers';
 import { RiskBadge, AttackTypeBadge } from '../components/Badges';
 import LiveFeed from '../components/LiveFeed';
@@ -62,7 +62,7 @@ function AnimDurationCounter({ seconds, color = 'inherit' }) {
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active || !payload?.length) return null;
   return (
-    <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', border: '1px solid var(--border-mid)', borderRadius: 8, padding: '10px 14px', fontFamily: 'var(--font-mono)', fontSize: 11, boxShadow: 'var(--shadow-md)' }}>
+    <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-mid)', borderRadius: 8, padding: '10px 14px', fontFamily: 'var(--font-mono)', fontSize: 11, boxShadow: 'var(--shadow-md)', color: 'var(--text-primary)' }}>
       <div style={{ color: 'var(--text-muted)', marginBottom: 4 }}>{label}</div>
       {payload.map(p => <div key={p.dataKey} style={{ color: p.color || 'var(--text-primary)' }}>{p.name}: <strong>{typeof p.value === 'number' ? p.value.toFixed(1) : p.value}</strong></div>)}
     </div>
@@ -79,18 +79,25 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [pulse, setPulse] = useState(false);
   const [queueHealth, setQueueHealth] = useState(null);
+  const [readiness, setReadiness] = useState(null);
+  const [uploadNotice, setUploadNotice] = useState(null);
   const [selectedCountryFilter, setSelectedCountryFilter] = useState(null);
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    const poll = () => fetchQueueStatus().then(setQueueHealth).catch(() => setQueueHealth(null));
+    const poll = () => {
+      if (document.hidden) return;
+      fetchQueueStatus().then(setQueueHealth).catch(() => setQueueHealth(null));
+      fetchHealthReady().then(setReadiness).catch(() => setReadiness({ status: 'unreachable', checks: { database: false, redis: false } }));
+    };
     poll();
     const t = setInterval(poll, 15000);
     return () => clearInterval(t);
   }, []);
 
   const load = async () => {
+    if (document.hidden && !loading) return;
     try {
       const [s, e, i, g, m, sc] = await Promise.all([
         fetchStats(), fetchEvents(1, 200), fetchIncidents(), fetchGeoDistribution(), fetchMttdMttr(), fetchAsmScans()
@@ -106,7 +113,7 @@ export default function DashboardPage() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
 
   if (loading) {
     return (
@@ -175,17 +182,20 @@ export default function DashboardPage() {
   const securityScore = Math.max(10, 100 - Math.round(stats.avg_risk || 0));
 
   const handleFileUpload = async (e) => {
-    if (!e.target.files?.length) return;
-    const formData = new FormData();
-    formData.append('file', e.target.files[0]);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadNotice({ type: 'info', text: `Uploading ${file.name}...` });
     try {
-      const res = await fetch(`${apiBase}/api/v1/ingest/csv`, { method: 'POST', body: formData });
-      if (res.ok) {
-        const data = await res.json();
-        alert(`✅ Real data uploaded! ${data.events_count} events queued for ML ingestion.`);
-        load();
-      } else alert('❌ Upload failed.');
-    } catch (err) { alert('❌ Network error during upload. Is the API running?'); }
+      const data = await uploadLogsCsv(file);
+      const count = data?.events_processed ?? data?.events_count ?? data?.ingested ?? 0;
+      setUploadNotice({ type: 'success', text: `Uploaded ${file.name} (${count} events processed).` });
+      load();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || 'Upload failed. Ensure the file is a valid CSV and you are signed in.';
+      setUploadNotice({ type: 'error', text: detail });
+    } finally {
+      e.target.value = '';
+    }
   };
 
   return (
@@ -193,6 +203,24 @@ export default function DashboardPage() {
       
       {/* Hidden file upload */}
       <input type="file" ref={fileInputRef} accept=".csv" style={{ display: 'none' }} onChange={handleFileUpload} />
+
+      {uploadNotice && (
+        <div style={{
+          marginBottom: 16,
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-sm)',
+          fontSize: '0.82rem',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          background: uploadNotice.type === 'error' ? 'rgba(185,28,28,0.1)' : uploadNotice.type === 'success' ? 'rgba(5,150,105,0.1)' : 'var(--bg-elevated)',
+          border: `1px solid ${uploadNotice.type === 'error' ? 'rgba(185,28,28,0.3)' : uploadNotice.type === 'success' ? 'rgba(5,150,105,0.3)' : 'var(--border-mid)'}`,
+          color: uploadNotice.type === 'error' ? 'var(--accent-red)' : uploadNotice.type === 'success' ? 'var(--accent-green)' : 'var(--text-primary)',
+        }}>
+          <span>{uploadNotice.text}</span>
+          <button type="button" onClick={() => setUploadNotice(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+        </div>
+      )}
 
       {/* ── Hero Header ── */}
       <div style={{ marginBottom: 28, position: 'relative' }}>
@@ -248,7 +276,7 @@ export default function DashboardPage() {
 
       {/* Threat Level Gauge replaced with Trust Score Ring */}
       <div style={{ display: 'flex', justifyContent: 'center', margin: '24px 0' }}>
-        <TrustScoreRing score={securityScore} trend={stats.avg_risk < 20 ? "+4" : "-1"} size={160} />
+        <TrustScoreRing score={securityScore} trend={null} size={160} />
       </div>
       </div>
 
@@ -361,7 +389,7 @@ export default function DashboardPage() {
             </button>
           )}
         </div>
-        <GlobalThreatPulse onSelectCountry={setSelectedCountryFilter} />
+        <GlobalThreatPulse geo={geo} onSelectCountry={setSelectedCountryFilter} />
       </div>
 
       {/* ── Bottom Row ── */}
@@ -438,30 +466,48 @@ export default function DashboardPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <AiInsightCard stats={stats} incidents={incidents} navigate={navigate} />
 
-          {/* System Health */}
+          {/* System Health (live readiness & queue status) */}
           <div style={{ background: 'var(--bg-card)', backdropFilter: 'blur(16px)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-lg)', padding: 20, boxShadow: 'var(--shadow-sm)' }}>
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 16, fontWeight: 500 }}>System Health</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {[
-                { name: 'API GATEWAY', status: 'Operational', latency: '42ms' },
-                { name: 'LOGSTREAM QUEUE', status: 'Active', latency: '0 pending' },
-                { name: 'ANOMALY DETECTOR', status: 'Idle', latency: 'DBSCAN Online' },
-                { name: 'SOC DB CONNECT', status: 'Synced', latency: '0ms lag' }
-              ].map((sys, idx) => (
-                <div key={idx} style={{ display: 'flex', alignItems: 'center', justifySpace: 'space-between', padding: '6px 0', borderBottom: idx < 3 ? '1px solid var(--border-dim)' : 'none' }}>
+                {
+                  name: 'API READINESS',
+                  ok: readiness?.status === 'ready' || readiness?.status === 'ready-no-redis',
+                  status: readiness ? readiness.status.toUpperCase() : 'CHECKING',
+                  detail: readiness ? 'Live probe' : 'Pending',
+                },
+                {
+                  name: 'POSTGRESQL',
+                  ok: readiness?.checks?.database === true,
+                  status: readiness ? (readiness.checks?.database ? 'Connected' : 'Down') : 'Checking',
+                  detail: 'Primary store',
+                },
+                {
+                  name: 'REDIS CACHE',
+                  ok: readiness?.checks?.redis === true,
+                  status: readiness ? (readiness.checks?.redis ? 'Connected' : 'Unavailable') : 'Checking',
+                  detail: readiness?.checks?.redis ? 'Rate limit + streams' : 'Fallback mode',
+                },
+                {
+                  name: 'INGEST QUEUE',
+                  ok: queueHealth?.mode === 'async',
+                  status: queueHealth ? queueHealth.mode.toUpperCase() : 'Unknown',
+                  detail: queueHealth ? `${queueHealth.queued ?? 0} queued` : 'No telemetry',
+                },
+              ].map((sys, idx, arr) => (
+                <div key={sys.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: idx < arr.length - 1 ? '1px solid var(--border-dim)' : 'none' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{
                       width: 6, height: 6, borderRadius: '50%',
-                      background: 'var(--accent-green, #059669)',
-                      boxShadow: '0 0 6px var(--accent-green)',
+                      background: readiness ? (sys.ok ? 'var(--accent-green)' : 'var(--accent-amber)') : 'var(--text-faint)',
                       display: 'inline-block',
-                      animation: 'pulse-live 2s infinite ease-in-out'
                     }} />
                     <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>{sys.name}</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-primary)', fontWeight: 500 }}>{sys.status}</div>
-                    <div style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{sys.latency}</div>
+                    <div style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{sys.detail}</div>
                   </div>
                 </div>
               ))}

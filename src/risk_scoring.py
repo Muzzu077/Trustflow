@@ -107,6 +107,7 @@ def get_anomaly_score(event: dict, db=None) -> float:
             "action": event.get("action") or "unknown",
             "resource": event.get("resource") or "/",
             "hour": hour,
+            "tenant_id": event.get("tenant_id"),
             "timestamp": event.get("timestamp").isoformat() if isinstance(event.get("timestamp"), datetime) else str(event.get("timestamp", ""))
         })
         if ueba_anomalies:
@@ -137,13 +138,28 @@ def get_anomaly_score(event: dict, db=None) -> float:
 
 def calculate_risk_score(rule_score: float, anomaly_score: float, threat_intel_score: float, llm_reasoning_score: float = 0.0) -> float:
     """
-    Weighted threat score calculation following the new Detection Architecture:
-    Risk Score = 40% Rule Engine + 20% Anomaly Detection + 20% Threat Intelligence + 20% LLM Reasoning
+    Weighted threat score calculation:
+    - Full (with LLM): 40% Rule + 20% Anomaly + 20% Threat Intel + 20% LLM Reasoning
+    - Pre-LLM: 50% Rule + 25% Anomaly + 25% Threat Intel
+    - Critical rule floor: a CRITICAL deterministic rule match (rule_score >= 90)
+      guarantees >= 75 so it always creates an incident even before Threat Intel
+      or LLM enrichment finishes.
     """
-    score = (
-        (rule_score * 0.40) +
-        (anomaly_score * 0.20) +
-        (threat_intel_score * 0.20) +
-        (llm_reasoning_score * 0.20)
-    )
+    if llm_reasoning_score and llm_reasoning_score > 0:
+        score = (
+            (rule_score * 0.40) +
+            (anomaly_score * 0.20) +
+            (threat_intel_score * 0.20) +
+            (llm_reasoning_score * 0.20)
+        )
+    else:
+        score = (
+            (rule_score * 0.50) +
+            (anomaly_score * 0.25) +
+            (threat_intel_score * 0.25)
+        )
+    if rule_score >= 90.0:
+        score = max(score, 75.0)
+    elif rule_score >= 75.0 and threat_intel_score >= 50.0:
+        score = max(score, 70.0)
     return float(min(100.0, max(0.0, score)))

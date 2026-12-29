@@ -27,14 +27,12 @@ if sys.stderr.encoding != 'utf-8':
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
 
-load_dotenv(os.path.join(PROJECT_ROOT, '.env'), override=True)
+load_dotenv(os.path.join(PROJECT_ROOT, '.env'), override=False)
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
-API_BASE = "http://localhost:8000"
 
 
 def _creds():
-    load_dotenv(os.path.join(PROJECT_ROOT, '.env'), override=True)
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
     proxy = os.getenv("TELEGRAM_PROXY", "") or os.getenv("HTTPS_PROXY", "")
@@ -237,7 +235,14 @@ def poll_callbacks():
                 cb_id = callback["id"]
                 msg = callback.get("message", {})
                 msg_id = msg.get("message_id", "")
-                cb_chat_id = str(msg.get("chat", {}).get("id", chat_id))
+                cb_chat_id = str(msg.get("chat", {}).get("id", ""))
+
+                # Strict authorization: reject callbacks from any chat other than configured operator chat
+                allowed_chat_id = str(chat_id or "").strip()
+                if not allowed_chat_id or cb_chat_id != allowed_chat_id:
+                    print(f"[Telegram Bot] Rejected unauthorized callback from chat_id={cb_chat_id!r}")
+                    _answer_callback(api_url, cb_id, "Unauthorized chat.")
+                    continue
 
                 print(f"[Telegram Bot] Button clicked: {data}")
 

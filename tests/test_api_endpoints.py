@@ -378,7 +378,9 @@ class TestPublicRoutes:
 # ─── Attack Surface Management Endpoints ─────────────────────────────────────
 
 class TestAttackSurfaceEndpoints:
-    def test_trigger_scan_validation_and_success(self, client, auth_headers):
+    def test_trigger_scan_validation_and_success(self, client, auth_headers, monkeypatch):
+        import src.net_safety as net_safety
+        monkeypatch.setattr(net_safety, "resolve_public_ips", lambda host: (True, ["93.184.216.34"], "ok"))
         # 1. Invalid domain check
         resp = client.post("/api/attack-surface/scan", json={"target_domain": ""}, headers=auth_headers)
         assert resp.status_code == 400
@@ -399,7 +401,9 @@ class TestAttackSurfaceEndpoints:
         assert len(scans_data) > 0
         assert scans_data[0]["target_domain"] == "example.com"
 
-    def test_get_scan_details_and_not_found(self, client, auth_headers):
+    def test_get_scan_details_and_not_found(self, client, auth_headers, monkeypatch):
+        import src.net_safety as net_safety
+        monkeypatch.setattr(net_safety, "resolve_public_ips", lambda host: (True, ["93.184.216.34"], "ok"))
         # 1. Not found check
         resp = client.get("/api/attack-surface/scans/99999", headers=auth_headers)
         assert resp.status_code == 404
@@ -455,7 +459,9 @@ class TestAttackSurfaceEndpoints:
         resp_del_bad = client.delete(f"/api/attack-surface/schedules/{sched_id}", headers=auth_headers)
         assert resp_del_bad.status_code == 404
 
-    def test_report_generation(self, client, auth_headers):
+    def test_report_generation(self, client, auth_headers, monkeypatch):
+        import src.net_safety as net_safety
+        monkeypatch.setattr(net_safety, "resolve_public_ips", lambda host: (True, ["93.184.216.34"], "ok"))
         # 1. Non-existent scan report
         resp_bad = client.get("/api/attack-surface/scans/99999/report?format=pdf", headers=auth_headers)
         assert resp_bad.status_code == 404

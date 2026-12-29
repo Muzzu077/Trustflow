@@ -7,7 +7,7 @@ import {
   BarChart3, FlaskConical, ShieldCheck, Users, Shield, Menu, X,
   Cpu, Laptop, Briefcase, Bot, Beaker, Clock, ChevronLeft, ChevronRight, LogOut, Settings
 } from 'lucide-react';
-import { fetchStats, fetchIncidents } from '../api/client';
+import { fetchStats, authLogout } from '../api/client';
 
 const NAV = [
   { path: '/',             label: 'Command Deck',    sub: 'Operations dashboard', icon: LayoutDashboard, group: 'operations' },
@@ -25,9 +25,9 @@ const NAV = [
 
   { path: '/api-keys',        label: 'API Keys',     sub: 'Key management',   icon: Key,       group: 'developer' },
   { path: '/integration',     label: 'Integration',  sub: 'SDK setup guide',  icon: Code,      group: 'developer' },
-  { path: '/notifications',   label: 'Notifications',sub: 'Alert channels',   icon: Bell,      group: 'developer', badgeKey: 'notifications' },
+  { path: '/notifications',   label: 'Notifications',sub: 'Alert channels',   icon: Bell,      group: 'developer' },
   { path: '/playbook-builder',label: 'Builder',      sub: 'SOAR builder',     icon: Workflow,  group: 'developer' },
-  { path: '/response',        label: 'SOAR',         sub: 'Auto response',    icon: Zap,       group: 'developer' },
+  { path: '/response',        label: 'SOAR',         sub: 'Auto response',    icon: Zap,       group: 'developer', adminOnly: true },
   { path: '/playbooks',       label: 'Playbooks',    sub: 'SOAR flows',       icon: Play,      group: 'developer' },
 
   { path: '/settings',        label: 'Settings',     sub: 'User & tenant config', icon: Settings,  group: 'admin' },
@@ -138,22 +138,23 @@ export default function Sidebar({ role = 'user', isCollapsed = false, onToggleCo
   const navigate = useNavigate();
   const [time, setTime] = useState(new Date());
   const [open, setOpen] = useState(false);
-  const [badges, setBadges] = useState({ incidents: 0, notifications: 2 });
+  const [badges, setBadges] = useState({ incidents: 0 });
   const [history, setHistory] = useState([]);
 
-  // Fetch dynamic badge counts
+  // Fetch dynamic open-incident badge count (paused when tab hidden)
   useEffect(() => {
     const fetchBadgeData = async () => {
+      if (document.hidden) return;
       try {
         const stats = await fetchStats();
-        const activeIncidents = stats.critical_events + (stats.high_events || 0);
-        setBadges(prev => ({ ...prev, incidents: activeIncidents }));
-      } catch (err) {
-        // Fallback or ignore
+        const openCount = Number(stats?.open_incidents ?? 0);
+        setBadges({ incidents: Number.isFinite(openCount) ? openCount : 0 });
+      } catch {
+        // Ignore transient network errors
       }
     };
     fetchBadgeData();
-    const interval = setInterval(fetchBadgeData, 15000);
+    const interval = setInterval(fetchBadgeData, 20000);
     return () => clearInterval(interval);
   }, []);
 
@@ -321,16 +322,15 @@ export default function Sidebar({ role = 'user', isCollapsed = false, onToggleCo
         <div style={{ padding: isCollapsed ? '12px 8px' : '12px 24px', borderTop: '1px solid var(--border-dim)' }}>
           <button
             data-testid="sidebar-logout-btn"
-            onClick={(e) => {
+            onClick={async (e) => {
               e.preventDefault();
               e.stopPropagation();
               try {
                 const tokens = JSON.parse(localStorage.getItem('tp_tokens') || '{}');
-                if (tokens.refresh_token) {
-                  import('../api/client').then(m => m.authLogout(tokens.refresh_token)).catch(() => {});
-                }
-              } catch {}
-              localStorage.clear();
+                await authLogout(tokens.refresh_token || '');
+              } catch { /* ignore */ }
+              localStorage.removeItem('tp_tokens');
+              localStorage.removeItem('tp_user');
               sessionStorage.clear();
               window.location.replace('/login');
             }}
@@ -362,9 +362,9 @@ export default function Sidebar({ role = 'user', isCollapsed = false, onToggleCo
         {/* Colophon */}
         {!isCollapsed && (
           <div className="ed-sb-colophon">
-            <div className="ed-sb-colophon-line">AUTONOMOUS DEFENSE</div>
+            <div className="ed-sb-colophon-line">SOC PLATFORM</div>
             <div className="ed-sb-colophon-tag">// detection · active</div>
-            <div className="ed-sb-colophon-ver">v4.0.0 · MIT</div>
+            <div className="ed-sb-colophon-ver">v1.0.0</div>
           </div>
         )}
       </aside>

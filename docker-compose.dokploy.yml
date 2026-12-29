@@ -1,7 +1,7 @@
-# ─── TrustFlow — Dokploy Deployment Compose ──────────────────────────────────
-# Postgres and Redis are managed by Dokploy (separate services).
-# This file only defines the three application containers.
-# Environment variables are injected by Dokploy via the Environment tab.
+# ─── TrustFlow — Production Dokploy Deployment Compose ───────────────────────
+# Postgres and Redis are managed externally by Dokploy.
+# Unified pipeline: api + worker + frontend (no legacy CSV ingestion_service).
+# Set all required secrets in Dokploy Environment settings.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
@@ -10,13 +10,31 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
+    environment:
+      DATABASE_URL:       ${DATABASE_URL:?DATABASE_URL must be set}
+      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      REDIS_URL:          ${REDIS_URL:?REDIS_URL must be set}
+      JWT_SECRET_KEY:     ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      APP_BASE_URL:       ${APP_BASE_URL:?APP_BASE_URL must be set}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      METRICS_TOKEN:      ${METRICS_TOKEN:-}
+      ADMIN_EMAIL:        ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD:     ${ADMIN_PASSWORD:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
+      OTX_API_KEY:        ${OTX_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      SMTP_HOST:          ${SMTP_HOST:-}
+      SMTP_PORT:          ${SMTP_PORT:-587}
+      SMTP_USER:          ${SMTP_USER:-}
+      SMTP_PASS:          ${SMTP_PASS:-}
+      EMAIL_FROM:         ${EMAIL_FROM:-}
     volumes:
-      - ./data:/app/data
-      - ./logs_ingest:/app/logs_ingest
-      - ./models:/app/models
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 1
+      - trustflow_data:/app/data
+    # Uses Dockerfile CMD ["/app/startup.sh"] so schema_repair + bootstrap_admin run
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -24,15 +42,32 @@ services:
       timeout: 5s
       retries: 5
 
-  ingestion:
+  worker:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    environment:
+      DATABASE_URL:       ${DATABASE_URL:?DATABASE_URL must be set}
+      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      REDIS_URL:          ${REDIS_URL:?REDIS_URL must be set}
+      JWT_SECRET_KEY:     ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
+      OTX_API_KEY:        ${OTX_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      SMTP_HOST:          ${SMTP_HOST:-}
+      SMTP_PORT:          ${SMTP_PORT:-587}
+      SMTP_USER:          ${SMTP_USER:-}
+      SMTP_PASS:          ${SMTP_PASS:-}
+      EMAIL_FROM:         ${EMAIL_FROM:-}
     volumes:
-      - ./data:/app/data
-      - ./logs_ingest:/app/logs_ingest
-      - ./models:/app/models
-    command: python -m src.ingestion_service
+      - trustflow_data:/app/data
+    command: python -m src.ingest_worker
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import src.redis_cache as r; exit(0 if r.is_available() else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   frontend:
@@ -40,14 +75,18 @@ services:
       context: ./frontend
       dockerfile: Dockerfile.frontend
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
-    ports:
-      # The frontend image runs nginx as a non-root user and listens on 8080.
-      # Mapping to container port 80 causes Dokploy/Caddy to return Bad Gateway.
-      - "3000:8080"
+        VITE_API_URL: ${VITE_API_URL:-/}
+    environment:
+      API_URL: ${API_URL:-http://api:8000}
+    expose:
+      - "8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/"]
       interval: 15s
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
+volumes:
+  trustflow_data:
+    driver: local

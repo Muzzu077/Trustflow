@@ -4,13 +4,12 @@ This is the public roadmap. It's also rendered in the dashboard at `/roadmap`.
 Dates are earnest signals — they slip. Priorities are chosen by number of user
 asks weighted by whether the item unblocks a self-hoster from adopting the platform.
 
-Have a request? Open a [GitHub Discussion](https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring/discussions)
-or email `hello@trustflow.dev`.
+Have a request? Contact `hello@trustflow.dev`.
 
 ## ✅ Shipped
 
 - Multi-tenant SOC dashboard, 20+ pages
-- Hybrid detection engine: 17 YAML rules + Isolation Forest + UEBA
+- Hybrid detection engine: 20 YAML rules + UEBA baselines
 - Node.js and Python SDKs
 - JWT + MFA + refresh-token rotation
 - SOAR: 15 built-in + visual custom playbook builder

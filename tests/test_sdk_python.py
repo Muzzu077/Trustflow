@@ -73,17 +73,22 @@ class TestTrustFlowClient:
             tp.shutdown()
 
     def test_flush_requeues_on_failure(self):
+        import urllib.error
         from sdk.python.trustflow.client import TrustFlow
         tp = TrustFlow(
             api_key="k",
-            endpoint="http://127.0.0.1:1",  # non-routable port
+            endpoint="http://127.0.0.1:1",
             flush_interval=9999,
             batch_size=100,
         )
         try:
             tp.track({"event": "test"})
-            tp.flush()
-            # Events should be re-queued
+            with patch(
+                "sdk.python.trustflow.client.urllib.request.urlopen",
+                side_effect=urllib.error.URLError("connection refused"),
+            ):
+                tp.flush()
+            # Events should be re-queued on network failure
             assert len(tp._queue) == 1
         finally:
             tp.shutdown()

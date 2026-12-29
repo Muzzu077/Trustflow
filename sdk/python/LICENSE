@@ -1,0 +1,14 @@
+TrustFlow SDK Proprietary License
+
+Copyright (c) 2026 TrustFlow. All rights reserved.
+
+This SDK package (source code, compiled artifacts, and documentation) is the
+proprietary property of TrustFlow.
+
+You may install and use this SDK solely to transmit telemetry to an authorized
+TrustFlow deployment under a valid commercial agreement or written authorization
+from TrustFlow. Copying, modifying, redistributing, sublicensing, or selling
+this SDK independently is prohibited without prior written permission.
+
+Note: Any prior versions publicly released under an open-source license remain
+governed solely by the license accompanying that prior release.

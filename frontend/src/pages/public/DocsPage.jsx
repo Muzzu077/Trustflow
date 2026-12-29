@@ -16,9 +16,9 @@ const SECTIONS = [
       <>
         <p>Spin up the full TrustFlow SOC stack in three simple commands:</p>
         <div style={{ background: '#1C1917', padding: '1.25rem', borderRadius: 8, margin: '1rem 0' }}>
-          <pre style={{ margin: 0, padding: 0, background: 'transparent' }}><code>{`git clone https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring.git
-cd Threat-Detection-and-Risk-Scoring
-cp .env.example .env      # Set POSTGRES_PASSWORD + JWT_SECRET_KEY
+          <pre style={{ margin: 0, padding: 0, background: 'transparent' }}><code>{`git clone https://github.com/Muzzu077/Trustflow.git
+cd Trustflow
+cp .env.example .env      # Set POSTGRES_PASSWORD + JWT_SECRET_KEY + REDIS_PASSWORD
 docker compose up -d`}</code></pre>
         </div>
         <p>Bootstrap your primary administrator account:</p>
@@ -64,7 +64,7 @@ docker compose up -d`}</code></pre>
     summary: 'Interactive OpenAPI docs, ingest endpoints, and WebSocket live feeds.',
     body: (
       <>
-        <p>Interactive Swagger API Explorer available at <a href="/api/v1/docs" target="_blank" rel="noopener noreferrer">/api/v1/docs <ExternalLink size={12} /></a>.</p>
+        <p>Interactive Swagger API Explorer is served by the FastAPI backend at <code>/docs</code> (OpenAPI schema: <code>/openapi.json</code>). Public web documentation lives at <a href="/docs">/docs</a>.</p>
         <table className="pub-table">
           <thead>
             <tr><th>Method &amp; Path</th><th>Description</th><th>Auth Required</th></tr>
@@ -158,7 +158,7 @@ function SdkSnippetTab() {
   const [copied, setCopied] = useState(false);
 
   const snippets = {
-    node: `const { TrustFlow } = require('@trustflow/node');
+    node: `const { TrustFlow } = require('trustflow-sdk');
 
 const tf = new TrustFlow({
   apiKey: process.env.TRUSTFLOW_API_KEY,

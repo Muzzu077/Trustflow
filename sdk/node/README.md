@@ -97,4 +97,6 @@ Stop the auto-flush timer and flush remaining events. Call before process exit.
 
 ## License
 
-MIT
+Proprietary — Copyright (c) 2026 TrustFlow. All rights reserved. See [LICENSE](LICENSE).
+
+> Note: Versions released prior to the proprietary transition remain governed by the license published with those releases.

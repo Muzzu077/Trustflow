@@ -90,17 +90,20 @@ def _log_response(incident_id: Optional[int], actions: list, event: dict,
     """Append a response action entry to the log file."""
     if tenant_id is None:
         tenant_id = event.get("tenant_id")
+    target = event.get("ip") if (event.get("ip") and event.get("ip") not in ("unknown", "0.0.0.0")) else (event.get("user") or "unknown")
     entry = {
         "timestamp": datetime.utcnow().isoformat(),
         "tenant_id": int(tenant_id) if tenant_id is not None else None,
         "incident_id": incident_id,
         "user": event.get("user", "unknown"),
         "ip": event.get("ip", "unknown"),
+        "target": target,
         "risk_score": event.get("risk_score", 0),
         "actions_taken": actions,
     }
     with open(RESPONSE_LOG_FILE, "a") as f:
         f.write(json.dumps(entry) + "\n")
+
 
 
 # ── Action implementations (tenant-aware) ────────────────────────────────────
@@ -248,11 +251,17 @@ def execute_response(event_dict: dict, incident_id: Optional[int] = None,
         "actions_taken": actions_taken,
     }
 
+execute_soar_response = execute_response
+
+
 
 # ── Read APIs (tenant-aware) ─────────────────────────────────────────────────
 
-def get_response_log(limit: int = 50, tenant_id: Optional[int] = None) -> list:
+def get_response_log(limit: int = 50, tenant_id: Optional[int] = None, **kwargs) -> list:
     """Read the last N response log entries, optionally filtered to a tenant."""
+    user_role = kwargs.get("user_role")
+    if user_role == "admin":
+        tenant_id = None
     if not os.path.exists(RESPONSE_LOG_FILE):
         return []
     entries = []
@@ -268,17 +277,27 @@ def get_response_log(limit: int = 50, tenant_id: Optional[int] = None) -> list:
             if tenant_id is not None:
                 if entry.get("tenant_id") != int(tenant_id):
                     continue
+            if "target" not in entry:
+                entry["target"] = entry.get("ip") if (entry.get("ip") and entry.get("ip") not in ("unknown", "0.0.0.0")) else (entry.get("user") or "unknown")
             entries.append(entry)
     return list(reversed(entries))[:limit]
 
 
-def get_blocked_ips(tenant_id: Optional[int] = None) -> list:
+
+def get_blocked_ips(tenant_id: Optional[int] = None, **kwargs) -> list:
     """Return blocked IPs for a tenant (or all tenants when tenant_id is None)."""
+    user_role = kwargs.get("user_role")
+    if user_role == "admin":
+        tenant_id = None
     data = _load_scoped(BLOCKED_IPS_FILE, _LEGACY_BLOCKED_IPS_TXT)
     return _flatten_buckets(data, tenant_id)
 
 
-def get_disabled_accounts(tenant_id: Optional[int] = None) -> list:
+def get_disabled_accounts(tenant_id: Optional[int] = None, **kwargs) -> list:
     """Return disabled accounts for a tenant (or all tenants when tenant_id is None)."""
+    user_role = kwargs.get("user_role")
+    if user_role == "admin":
+        tenant_id = None
     data = _load_scoped(DISABLED_ACCOUNTS_FILE, _LEGACY_DISABLED_ACCOUNTS_TXT)
     return _flatten_buckets(data, tenant_id)
+

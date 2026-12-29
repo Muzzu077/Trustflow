@@ -79,7 +79,7 @@ export default function WireTicker() {
     <section className="ed-wire" aria-label="Live security operations wire">
       <div className="wire-eyebrow">
         <span className="wire-eyebrow-dot" />
-        <span>LIVE WIRE · SECURITY OPERATIONS</span>
+        <span>ILLUSTRATIVE TELEMETRY SAMPLE · NOT LIVE DATA</span>
         <span className="wire-eyebrow-spacer" />
         <span className="wire-eyebrow-time">UTC · MULTI-TENANT</span>
       </div>

@@ -108,6 +108,21 @@ export const authResetPassword = (token, password) =>
 export const authMfaLogin = (mfa_token, code) =>
   api.post('/auth/login/mfa', { mfa_token, code }).then(r => r.data);
 
+export const authMfaSetup = (password = '') =>
+  api.post('/auth/mfa/setup', password ? { password } : {}).then(r => r.data);
+
+export const authMfaVerify = (code) =>
+  api.post('/auth/mfa/verify', { code }).then(r => r.data);
+
+export const authMfaDisable = (password, code) =>
+  api.post('/auth/mfa/disable', { password, code }).then(r => r.data);
+
+export const fetchHealth = () =>
+  axios.get(`${API_ORIGIN}/api/health`, { timeout: 5000 }).then(r => r.data);
+
+export const fetchHealthReady = () =>
+  axios.get(`${API_ORIGIN}/health/ready`, { timeout: 5000 }).then(r => r.data);
+
 
 // ─── API Keys ────────────────────────────────────────────────────────────────
 
@@ -129,7 +144,7 @@ export const fetchApplicationStats = (id) => api.get(`/applications/${id}/stats`
 // ─── Admin ───────────────────────────────────────────────────────────────────
 
 export const fetchAdminUsers = () => api.get('/admin/users').then(r => r.data);
-export const setUserRole = (userId, role) => api.post(`/admin/users/${userId}/role`, { role }).then(r => r.data);
+export const setUserRole = (userId, role) => api.patch(`/admin/users/${userId}/role`, { role }).then(r => r.data);
 export const deleteUser  = (userId) => api.delete(`/admin/users/${userId}`).then(r => r.data);
 
 // ─── Notifications ───────────────────────────────────────────────────────────
@@ -137,7 +152,7 @@ export const deleteUser  = (userId) => api.delete(`/admin/users/${userId}`).then
 export const fetchNotificationPrefs = () => api.get('/notifications/preferences').then(r => r.data);
 export const updateNotificationPrefs = (payload) => api.put('/notifications/preferences', payload).then(r => r.data);
 export const sendTestAlert = (channel) => api.post('/notifications/test', { channel }).then(r => r.data);
-export const testSiemConnection = () => api.post('/siem/test').then(r => r.data);
+export const testSiemConnection = () => api.post('/notifications/siem/test').then(r => r.data);
 
 // ─── Phase 2: Advanced ML ────────────────────────────────────────────────────
 
@@ -177,11 +192,11 @@ export const fetchIncidents = (status = null) =>
 export const fetchIncident = (id) => api.get(`/incidents/${id}`).then(r => r.data);
 
 export const updateIncidentStatus = (id, status, owner = 'Admin') =>
-  api.post(`/incidents/${id}/status`, { status, owner }).then(r => r.data);
+  api.patch(`/incidents/${id}`, { status, owner }).then(r => r.data);
 
 // SOAR
 export const triggerResponse = (incidentId, force = false) =>
-  api.post(`/response/${incidentId}`, { force }).then(r => r.data);
+  api.post(`/incidents/${incidentId}/trigger-response`, { force }).then(r => r.data);
 
 export const fetchResponseLog = (limit = 50) =>
   api.get('/response/log', { params: { limit } }).then(r => r.data);
@@ -197,7 +212,7 @@ export const fetchAttackChains = () => api.get('/attack-chains').then(r => r.dat
 export const fetchMLMetrics = () => api.get('/ml-metrics').then(r => r.data);
 
 // Threat Intel
-export const fetchThreatIntel = (ip) => api.get(`/threat-intel/${ip}`).then(r => r.data);
+export const fetchThreatIntel = (ip) => api.get('/threat-intel/check-ip', { params: { ip } }).then(r => r.data);
 export const fetchGeoDistribution = () => api.get('/geo-distribution').then(r => r.data);
 
 // MITRE ATT&CK
@@ -227,8 +242,22 @@ export const fetchFeedbackStats = () => api.get('/feedback/stats').then(r => r.d
 export const fetchModelDrift = () => api.get('/model/drift').then(r => r.data);
 
 // Closed-Loop Retraining
-export const fetchRetrainStatus = () => api.get('/ml/retrain/status').then(r => r.data);
-export const triggerRetrain = () => api.post('/ml/retrain').then(r => r.data);
+export const fetchRetrainStatus = () => api.get('/retrain/status').then(r => r.data);
+export const triggerRetrain = () => api.post('/retrain').then(r => r.data);
+
+// Uploads (authenticated multipart)
+export const uploadLogsCsv = (file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  return api.post('/upload-logs', formData).then(r => r.data);
+};
+
+export const importVulnerabilityScan = (file, scannerType) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('scanner_type', scannerType);
+  return api.post('/vulnerabilities/import', formData).then(r => r.data);
+};
 
 // Ingest Queue Health
 export const fetchQueueStatus = () => api.get('/ingest/queue-status').then(r => r.data);
@@ -281,10 +310,14 @@ export const request = (url, options = {}) => {
   const method = options.method || 'get';
   let data = undefined;
   if (options.body) {
-    try {
-      data = JSON.parse(options.body);
-    } catch {
+    if (options.body instanceof FormData) {
       data = options.body;
+    } else {
+      try {
+        data = JSON.parse(options.body);
+      } catch {
+        data = options.body;
+      }
     }
   }
   let cleanUrl = url;

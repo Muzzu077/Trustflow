@@ -184,17 +184,25 @@ class TestWebSocketTenantIsolation:
         b = _register(client, "bob-ws@example.com")
 
         a_key = _create_api_key(client, {"Authorization": f"Bearer {a['access_token']}"}, "alice-key")
+        b_key = _create_api_key(client, {"Authorization": f"Bearer {b['access_token']}"}, "bob-key")
 
         # Bob connects to live feed and drains history
         with client.websocket_connect(f"/ws/live-feed?token={b['access_token']}") as bob_ws:
             _drain_history(bob_ws)
 
-            # Alice ingests an event in her tenant — Bob must not see it
+            # Alice ingests an event in her tenant — Bob must not receive it
             r = _ingest(client, a_key, user="alice-secret-user", resource="/alice-only-resource")
             assert r.status_code == 200, r.text
 
-            leaked = _try_receive_new_event(bob_ws, max_frames=4, match_substr="alice-only-resource")
-            assert leaked is None, f"Cross-tenant leak: Bob received Alice's event: {leaked}"
+            # Barrier: Bob ingests his own event; the next new_event Bob receives
+            # must be his own, proving Alice's earlier event was not delivered (no
+            # cross-tenant heartbeat side-channel required).
+            r_bob = _ingest(client, b_key, user="bob-barrier-user", resource="/bob-barrier-resource")
+            assert r_bob.status_code == 200, r_bob.text
+
+            msg = bob_ws.receive_json()
+            assert "alice-only-resource" not in str(msg).lower(), f"Cross-tenant leak: {msg}"
+            assert "bob-barrier-resource" in str(msg).lower(), f"Expected Bob's barrier event, got: {msg}"
 
 
 # ───── Admin scope ────────────────────────────────────────────────────────────

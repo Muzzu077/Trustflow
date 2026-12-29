@@ -50,6 +50,10 @@ def enqueue_batch(events: list, tenant_id: int, application_id) -> bool:
         return False
 
 
+try_enqueue_sdk_batch = enqueue_batch
+
+
+
 def enqueue_job(job_type: str, payload: dict = None) -> bool:
     """Best-effort enqueue of a background job (e.g. retrain_check)."""
     c = get_client()

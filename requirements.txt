@@ -4,7 +4,6 @@ sqlalchemy
 pandas
 scikit-learn
 numpy
-# tensorflow
 joblib
 twilio
 requests
@@ -27,5 +26,8 @@ stix2>=3.0
 fakeredis>=2.20
 PyYAML
 pyotp
-qrcode
+qrcode[pil]
 alembic
+dnspython
+reportlab
+defusedxml

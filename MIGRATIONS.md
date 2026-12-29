@@ -10,7 +10,7 @@ Before running migrations, ensure:
 
 Example:
 ```bash
-export DATABASE_URL="postgresql://postgres:523421d0e304d0d21182e45b66e4c0ee@127.0.0.1:5432/trustflow"
+export DATABASE_URL="postgresql://trustflow:<POSTGRES_PASSWORD>@127.0.0.1:5432/trustflow"
 ```
 
 ---

@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Any
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey, Index, text
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey, Index, UniqueConstraint, text, func
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
 import os
@@ -199,9 +199,12 @@ class Incident(Base):
 class AttackChain(Base):
     """Groups related high-risk events into kill chains."""
     __tablename__ = 'attack_chains'
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'chain_id', name='uq_attack_chains_tenant_chain'),
+    )
 
     id = Column(Integer, primary_key=True)
-    chain_id = Column(String, unique=True)
+    chain_id = Column(String, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     max_risk = Column(Float)
     severity = Column(String)
@@ -229,9 +232,12 @@ class IOC(Base):
 
 class Asset(Base):
     __tablename__ = 'assets'
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'hostname', name='uq_assets_tenant_hostname'),
+    )
 
     id = Column(Integer, primary_key=True)
-    hostname = Column(String, unique=True, index=True, nullable=False)
+    hostname = Column(String, index=True, nullable=False)
     ip_address = Column(String, index=True, nullable=False)
     owner = Column(String, default="Unknown")
     environment = Column(String, default="Production")  # Production, Staging, Development
@@ -299,9 +305,12 @@ class AuditLog(Base):
 
 class UebaProfile(Base):
     __tablename__ = 'ueba_profiles'
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'user', name='uq_ueba_profiles_tenant_user'),
+    )
 
     id = Column(Integer, primary_key=True)
-    user = Column(String, unique=True, index=True, nullable=False)
+    user = Column(String, index=True, nullable=False)
     baseline_data = Column(Text, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     tenant_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)
@@ -577,7 +586,7 @@ class Database:
             ts_session.close()
 
         incident_id = None
-        if event_dict.get('risk_score', 0) > 80:
+        if event_dict.get('risk_score', 0) >= 70:
             session = self.Session()
             try:
                 incident = Incident(
@@ -664,6 +673,36 @@ class Database:
         finally:
             session.close()
 
+    def fetch_incidents_paginated(self, status: str = "all", page: int = 1, limit: int = 50, tenant_id: int = None, user_role: str = None):
+        session = self.Session()
+        try:
+            q = session.query(Incident)
+            q = self._apply_tenant_filter(q, Incident, tenant_id, user_role)
+            if status not in ("all", "", None):
+                q = q.filter(Incident.status == status)
+            total = q.count()
+            items = q.order_by(Incident.timestamp.desc()).offset((page - 1) * limit).limit(limit).all()
+            return items, total
+        finally:
+            session.close()
+
+    def get_event_by_id(self, event_id: int, tenant_id: int = None, user_role: str = None):
+        session = self.TsSession()
+        try:
+            q = session.query(LogEvent).filter(LogEvent.id == event_id)
+            q = self._apply_tenant_filter(q, LogEvent, tenant_id, user_role)
+            ev = q.first()
+            if ev:
+                session.expunge(ev)
+            return ev
+        finally:
+            session.close()
+
+    def get_incident_by_id(self, incident_id: int, tenant_id: int = None, user_role: str = None):
+        inc, _ = self.get_incident_details(incident_id, tenant_id=tenant_id, user_role=user_role)
+        return inc
+
+
     def update_incident_status(self, incident_id, new_status, owner=None, tenant_id=None, user_role=None):
         session = self.Session()
         try:
@@ -724,45 +763,49 @@ class Database:
             q = session.query(Incident).filter(Incident.id == incident_id)
             q = self._apply_tenant_filter(q, Incident, tenant_id, user_role)
             incident = q.first()
-            if incident:
-                log_event = session.query(LogEvent).filter(LogEvent.id == incident.log_event_id).first()
-                return incident, log_event
-            return None, None
+            if not incident:
+                return None, None
+            log_event_id = incident.log_event_id
+            session.expunge(incident)
         finally:
             session.close()
 
-    def get_stats(self, tenant_id=None, user_role=None):
-        session = self.Session()
-        try:
-            from sqlalchemy import func
+        log_event = self.get_event_by_id(log_event_id, tenant_id=tenant_id, user_role=user_role) if log_event_id else None
+        return incident, log_event
 
-            eq = session.query(LogEvent)
+    def get_stats(self, tenant_id=None, user_role=None):
+        ts_session = self.TsSession()
+        try:
+            eq = ts_session.query(LogEvent)
             eq = self._apply_tenant_filter(eq, LogEvent, tenant_id, user_role)
 
-            iq = session.query(Incident)
-            iq = self._apply_tenant_filter(iq, Incident, tenant_id, user_role)
-
             total_events = eq.count()
-            open_incidents = iq.filter(Incident.status.in_(["OPEN", "INVESTIGATING"])).count()
             critical_events = eq.filter(LogEvent.risk_score >= 85).count()
             high_events = eq.filter(LogEvent.risk_score >= 61, LogEvent.risk_score < 85).count()
 
-            avg_risk_result = session.query(func.avg(LogEvent.risk_score))
+            avg_risk_result = ts_session.query(func.avg(LogEvent.risk_score))
             avg_risk_result = self._apply_tenant_filter(avg_risk_result, LogEvent, tenant_id, user_role).scalar()
             avg_risk = round(float(avg_risk_result or 0), 1)
+        finally:
+            ts_session.close()
 
-            resolved_q = iq.filter(Incident.status == "RESOLVED")
-
-            return {
-                "total_events": total_events,
-                "open_incidents": open_incidents,
-                "critical_events": critical_events,
-                "high_events": high_events,
-                "avg_risk": avg_risk,
-                "resolved_incidents": resolved_q.count()
-            }
+        session = self.Session()
+        try:
+            iq = session.query(Incident)
+            iq = self._apply_tenant_filter(iq, Incident, tenant_id, user_role)
+            open_incidents = iq.filter(Incident.status.in_(["OPEN", "INVESTIGATING"])).count()
+            resolved_incidents = iq.filter(Incident.status == "RESOLVED").count()
         finally:
             session.close()
+
+        return {
+            "total_events": total_events,
+            "open_incidents": open_incidents,
+            "critical_events": critical_events,
+            "high_events": high_events,
+            "avg_risk": avg_risk,
+            "resolved_incidents": resolved_incidents
+        }
 
     def get_mttd_mttr_stats(self, tenant_id=None, user_role=None):
         from datetime import timedelta
@@ -855,7 +898,7 @@ class Database:
             session.close()
 
     def get_recent_events_for_graph(self, limit=200, tenant_id=None, user_role=None):
-        session = self.Session()
+        session = self.TsSession()
         try:
             query = session.query(LogEvent).filter(LogEvent.risk_score >= 50)
             query = self._apply_tenant_filter(query, LogEvent, tenant_id, user_role)
@@ -933,6 +976,109 @@ class Database:
         finally:
             session.close()
 
+    def delete_user(self, user_id: int) -> bool:
+        # Delete time-series LogEvent rows first (handles split TSDB setup)
+        if self.TsSession is not self.Session:
+            ts_session = self.TsSession()
+            try:
+                ts_session.query(LogEvent).filter(LogEvent.tenant_id == user_id).delete(synchronize_session=False)
+                ts_session.commit()
+            except Exception:
+                ts_session.rollback()
+                raise
+            finally:
+                ts_session.close()
+
+        session = self.Session()
+        try:
+            session.query(ApiKey).filter(ApiKey.user_id == user_id).delete(synchronize_session=False)
+            session.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete(synchronize_session=False)
+            session.query(NotificationPreference).filter(NotificationPreference.user_id == user_id).delete(synchronize_session=False)
+            session.query(Playbook).filter(Playbook.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(Incident).filter(Incident.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(AttackChain).filter(AttackChain.tenant_id == user_id).delete(synchronize_session=False)
+            if self.TsSession is self.Session:
+                session.query(LogEvent).filter(LogEvent.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(Vulnerability).filter(Vulnerability.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(Asset).filter(Asset.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(IOC).filter(IOC.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(Application).filter(Application.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(CaseComment).filter(CaseComment.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(Case).filter(Case.tenant_id == user_id).delete(synchronize_session=False)
+
+            session.query(AsmFinding).filter(AsmFinding.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(AsmAsset).filter(AsmAsset.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(AsmScan).filter(AsmScan.tenant_id == user_id).delete(synchronize_session=False)
+            session.query(AsmSchedule).filter(AsmSchedule.tenant_id == user_id).delete(synchronize_session=False)
+            # Preserve forensic audit trail; anonymize deleted user identity
+            session.query(AuditLog).filter(AuditLog.tenant_id == user_id).update(
+                {"user": f"deleted-user-{user_id}"}, synchronize_session=False
+            )
+            session.query(UebaProfile).filter(UebaProfile.tenant_id == user_id).delete(synchronize_session=False)
+            deleted = session.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+            session.commit()
+            return deleted > 0
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def update_user_role(self, user_id: int, role: str):
+        session = self.Session()
+        try:
+            user = session.query(User).filter(User.id == user_id).first()
+            if not user:
+                return None
+            user.role = role
+            session.commit()
+            session.refresh(user)
+            session.expunge(user)
+            return user
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def update_user_password(self, user_id: int, password_hash: str) -> bool:
+        session = self.Session()
+        try:
+            user = session.query(User).filter(User.id == user_id).first()
+            if not user:
+                return False
+            user.password_hash = password_hash
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_saved_ml_metrics(self, tenant_id: int = None, user_role: str = None) -> dict:
+        import json
+        metrics_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ml_metrics.json")
+        if not os.path.exists(metrics_path):
+            return {"available": False, "message": "No ML metrics available (3-tier hybrid detection active)."}
+        try:
+            with open(metrics_path, "r") as f:
+                return json.load(f)
+        except Exception:
+            return {"available": False}
+
+
+    def list_users(self):
+        session = self.Session()
+        try:
+            users = session.query(User).order_by(User.id.asc()).all()
+            for u in users:
+                session.expunge(u)
+            return users
+        finally:
+            session.close()
+
+
     def update_user_mfa(self, user_id: int, mfa_enabled: bool, mfa_secret: str = None, mfa_backup_codes: str = None):
         session = self.Session()
         try:
@@ -980,6 +1126,20 @@ class Database:
             return app
         finally:
             session.close()
+
+    def get_application_by_slug(self, slug: str, tenant_id=None, user_role=None):
+        session = self.Session()
+        try:
+            q = session.query(Application).filter(Application.slug == slug)
+            if user_role != "admin" and tenant_id is not None:
+                q = q.filter(Application.tenant_id == tenant_id)
+            app = q.first()
+            if app:
+                session.expunge(app)
+            return app
+        finally:
+            session.close()
+
 
     def create_application(self, tenant_id: int, name: str, slug: str,
                            description: str = "", environment: str = "production"):
@@ -1056,6 +1216,14 @@ class Database:
     def create_playbook(self, tenant_id: int, **fields):
         session = self.Session()
         try:
+            app_id = fields.get("trigger_application_id")
+            if app_id is not None:
+                owns = session.query(Application).filter(
+                    Application.id == app_id,
+                    Application.tenant_id == tenant_id,
+                ).first()
+                if not owns:
+                    raise ValueError("trigger_application_id does not belong to tenant")
             pb = Playbook(tenant_id=tenant_id, **fields)
             session.add(pb)
             session.commit()
@@ -1076,6 +1244,14 @@ class Database:
             ).first()
             if not pb:
                 return None
+            app_id = fields.get("trigger_application_id")
+            if app_id is not None:
+                owns = session.query(Application).filter(
+                    Application.id == app_id,
+                    Application.tenant_id == tenant_id,
+                ).first()
+                if not owns:
+                    raise ValueError("trigger_application_id does not belong to tenant")
             for k, v in fields.items():
                 if v is not None and hasattr(pb, k):
                     setattr(pb, k, v)
@@ -1262,6 +1438,10 @@ class Database:
         finally:
             session.close()
 
+    get_notification_preference = get_notification_preferences
+    save_notification_preference = upsert_notification_preferences
+
+
     def get_application_stats(self, app_id: int, tenant_id=None, user_role=None):
         from sqlalchemy import func
         session = self.Session()
@@ -1330,12 +1510,17 @@ class Database:
         finally:
             session.close()
 
-    def fetch_vulnerabilities(self, tenant_id: int = None, user_role: str = None) -> list:
+    def fetch_vulnerabilities(self, tenant_id: int = None, user_role: str = None,
+                              asset_id: int = None, severity: str = None) -> list:
         session = self.Session()
         try:
             query = session.query(Vulnerability).join(Asset, Vulnerability.asset_id == Asset.id)
             if user_role != "admin" and tenant_id is not None:
                 query = query.filter(Asset.tenant_id == tenant_id)
+            if asset_id is not None:
+                query = query.filter(Vulnerability.asset_id == asset_id)
+            if severity:
+                query = query.filter(func.lower(Vulnerability.severity) == severity.lower())
             results = query.order_by(Vulnerability.cvss_score.desc()).all()
             for r in results:
                 session.expunge(r)
@@ -1343,10 +1528,12 @@ class Database:
         finally:
             session.close()
 
-    def get_vulnerabilities_by_asset(self, asset_id: int) -> list:
+    def get_vulnerabilities_by_asset(self, asset_id: int, tenant_id: int = None, user_role: str = None) -> list:
         session = self.Session()
         try:
-            results = session.query(Vulnerability).filter(Vulnerability.asset_id == asset_id).all()
+            query = session.query(Vulnerability).filter(Vulnerability.asset_id == asset_id)
+            query = self._apply_tenant_filter(query, Vulnerability, tenant_id, user_role)
+            results = query.all()
             for r in results:
                 session.expunge(r)
             return results
@@ -1374,12 +1561,12 @@ class Database:
             session.close()
 
     def update_case(self, case_id: int, status: str = None, assigned_to: str = None,
-                    resolution_notes: str = None, attachments: str = None, tenant_id: int = None) -> bool:
+                    resolution_notes: str = None, attachments: str = None,
+                    tenant_id: int = None, user_role: str = None) -> bool:
         session = self.Session()
         try:
             query = session.query(Case).filter(Case.id == case_id)
-            if tenant_id is not None:
-                query = query.filter(Case.tenant_id == tenant_id)
+            query = self._apply_tenant_filter(query, Case, tenant_id, user_role)
             c = query.first()
             if c:
                 if status is not None:
@@ -1412,12 +1599,55 @@ class Database:
         finally:
             session.close()
 
-    def get_case_details(self, case_id: int, tenant_id: int = None) -> dict:
+    def fetch_cases_paginated(self, status: str = "all", severity: str = "all", page: int = 1, limit: int = 50, tenant_id: int = None, user_role: str = None):
+        session = self.Session()
+        try:
+            query = session.query(Case)
+            query = self._apply_tenant_filter(query, Case, tenant_id, user_role)
+            if status and status != "all":
+                query = query.filter(Case.status.ilike(status))
+            if severity and severity != "all":
+                query = query.filter(Case.severity.ilike(severity))
+            total = query.count()
+            results = query.order_by(Case.created_at.desc()).offset((page - 1) * limit).limit(limit).all()
+            for r in results:
+                session.expunge(r)
+            return results, total
+        finally:
+            session.close()
+
+
+    def get_case_by_id(self, case_id: int, tenant_id: int = None, user_role: str = None) -> Optional[Case]:
         session = self.Session()
         try:
             query = session.query(Case).filter(Case.id == case_id)
-            if tenant_id is not None:
-                query = query.filter(Case.tenant_id == tenant_id)
+            query = self._apply_tenant_filter(query, Case, tenant_id, user_role)
+            c = query.first()
+            if c:
+                session.expunge(c)
+            return c
+        finally:
+            session.close()
+
+    def fetch_case_comments(self, case_id: int, tenant_id: int = None, user_role: str = None) -> list:
+        session = self.Session()
+        try:
+            case_q = session.query(Case).filter(Case.id == case_id)
+            case_q = self._apply_tenant_filter(case_q, Case, tenant_id, user_role)
+            if not case_q.first():
+                return []
+            comments = session.query(CaseComment).filter(CaseComment.case_id == case_id).order_by(CaseComment.created_at.asc()).all()
+            for cm in comments:
+                session.expunge(cm)
+            return comments
+        finally:
+            session.close()
+
+    def get_case_details(self, case_id: int, tenant_id: int = None, user_role: str = None) -> dict:
+        session = self.Session()
+        try:
+            query = session.query(Case).filter(Case.id == case_id)
+            query = self._apply_tenant_filter(query, Case, tenant_id, user_role)
             c = query.first()
             if not c:
                 return {}
@@ -1432,14 +1662,15 @@ class Database:
         finally:
             session.close()
 
-    def add_case_comment(self, case_id: int, user: str, comment: str, tenant_id: int = None) -> CaseComment:
+    def add_case_comment(self, case_id: int, user: str, comment: str, tenant_id: int = None, user_role: str = None) -> CaseComment:
         session = self.Session()
         try:
-            if tenant_id is not None:
-                case = session.query(Case).filter(Case.id == case_id, Case.tenant_id == tenant_id).first()
-                if not case:
-                    raise ValueError("Case not found or unauthorized")
-            c = CaseComment(case_id=case_id, user=user, comment=comment, tenant_id=tenant_id)
+            case_q = session.query(Case).filter(Case.id == case_id)
+            case_q = self._apply_tenant_filter(case_q, Case, tenant_id, user_role)
+            case = case_q.first()
+            if not case:
+                raise ValueError("Case not found or unauthorized")
+            c = CaseComment(case_id=case_id, user=user, comment=comment, tenant_id=case.tenant_id if tenant_id is None else tenant_id)
             session.add(c)
             session.commit()
             session.refresh(c)
@@ -1489,11 +1720,14 @@ class Database:
         import json
         session = self.Session()
         try:
-            existing = session.query(UebaProfile).filter(UebaProfile.user == user).first()
+            q = session.query(UebaProfile).filter(UebaProfile.user == user)
+            if tenant_id is not None:
+                q = q.filter(UebaProfile.tenant_id == tenant_id)
+            else:
+                q = q.filter(UebaProfile.tenant_id.is_(None))
+            existing = q.first()
             if existing:
                 existing.baseline_data = json.dumps(data, default=str)
-                if tenant_id is not None:
-                    existing.tenant_id = tenant_id
                 prof = existing
             else:
                 prof = UebaProfile(user=user, baseline_data=json.dumps(data, default=str), tenant_id=tenant_id)
@@ -1508,11 +1742,13 @@ class Database:
         finally:
             session.close()
 
-    def get_ueba_profile(self, user: str) -> Optional[dict]:
+    def get_ueba_profile(self, user: str, tenant_id: int = None, user_role: str = None) -> Optional[dict]:
         import json
         session = self.Session()
         try:
-            prof = session.query(UebaProfile).filter(UebaProfile.user == user).first()
+            q = session.query(UebaProfile).filter(UebaProfile.user == user)
+            q = self._apply_tenant_filter(q, UebaProfile, tenant_id, user_role)
+            prof = q.first()
             if prof:
                 try:
                     return json.loads(prof.baseline_data)
@@ -1522,11 +1758,13 @@ class Database:
         finally:
             session.close()
 
-    def fetch_all_ueba_profiles(self) -> list:
+    def fetch_all_ueba_profiles(self, tenant_id: int = None, user_role: str = None) -> list:
         import json
         session = self.Session()
         try:
-            results = session.query(UebaProfile).all()
+            q = session.query(UebaProfile)
+            q = self._apply_tenant_filter(q, UebaProfile, tenant_id, user_role)
+            results = q.all()
             profiles = []
             for r in results:
                 try:
@@ -1569,7 +1807,7 @@ class Database:
         finally:
             session.close()
 
-    def fetch_asm_scan_by_id(self, scan_id: int, tenant_id: int = None, user_role: str = None) -> AsmScan:
+    def get_asm_scan(self, scan_id: int, tenant_id: int = None, user_role: str = None) -> AsmScan:
         session = self.Session()
         try:
             query = session.query(AsmScan).filter(AsmScan.id == scan_id)
@@ -1580,6 +1818,175 @@ class Database:
             return scan
         finally:
             session.close()
+
+    fetch_asm_scan_by_id = get_asm_scan
+
+    list_asm_scans = fetch_asm_scans
+
+    def get_asm_assets(self, scan_id: int = None, tenant_id: int = None, user_role: str = None) -> List[AsmAsset]:
+        session = self.Session()
+        try:
+            query = session.query(AsmAsset)
+            if scan_id is not None:
+                query = query.filter(AsmAsset.scan_id == scan_id)
+            query = self._apply_tenant_filter(query, AsmAsset, tenant_id, user_role)
+            results = query.order_by(AsmAsset.domain.asc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def get_asm_findings(self, scan_id: int = None, severity: str = None, tenant_id: int = None, user_role: str = None) -> List[AsmFinding]:
+        session = self.Session()
+        try:
+            query = session.query(AsmFinding)
+            if scan_id is not None:
+                query = query.filter(AsmFinding.scan_id == scan_id)
+            if severity is not None:
+                query = query.filter(func.lower(AsmFinding.severity) == severity.lower())
+            query = self._apply_tenant_filter(query, AsmFinding, tenant_id, user_role)
+            results = query.order_by(AsmFinding.id.desc()).all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def create_asm_schedule(self, tenant_id: int, target_domain: str, frequency: str = "weekly"):
+        session = self.Session()
+        try:
+            sched = AsmSchedule(tenant_id=tenant_id, target_domain=target_domain, frequency=frequency)
+            session.add(sched)
+            session.commit()
+            session.refresh(sched)
+            session.expunge(sched)
+            return sched
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def list_asm_schedules(self, tenant_id: int = None, user_role: str = None):
+        session = self.Session()
+        try:
+            query = session.query(AsmSchedule)
+            query = self._apply_tenant_filter(query, AsmSchedule, tenant_id, user_role)
+            results = query.all()
+            for r in results:
+                session.expunge(r)
+            return results
+        finally:
+            session.close()
+
+    def delete_asm_schedule(self, schedule_id: int, tenant_id: int = None) -> bool:
+        session = self.Session()
+        try:
+            query = session.query(AsmSchedule).filter(AsmSchedule.id == schedule_id)
+            if tenant_id is not None:
+                query = query.filter(AsmSchedule.tenant_id == tenant_id)
+            sched = query.first()
+            if not sched:
+                return False
+            session.delete(sched)
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            return False
+        finally:
+            session.close()
+
+    def create_api_key(self, tenant_id: int, name: str = "Default Key", application_id: int = None):
+        from src.api_keys import generate_api_key
+        full_key, prefix, key_hash = generate_api_key()
+        session = self.Session()
+        try:
+            if application_id is not None:
+                owns = session.query(Application).filter(
+                    Application.id == application_id,
+                    Application.tenant_id == tenant_id,
+                ).first()
+                if not owns:
+                    raise ValueError("application_id does not belong to tenant")
+            ak = ApiKey(
+                user_id=tenant_id,
+                name=name,
+                prefix=prefix,
+                key_hash=key_hash,
+                is_active=True,
+                application_id=application_id
+            )
+
+            session.add(ak)
+            session.commit()
+            session.refresh(ak)
+            session.expunge(ak)
+            return ak, full_key
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def list_api_keys(self, tenant_id: int, application_id: int = None) -> List[ApiKey]:
+        session = self.Session()
+        try:
+            query = session.query(ApiKey).filter(ApiKey.user_id == tenant_id)
+            if application_id is not None:
+                query = query.filter(ApiKey.application_id == application_id)
+            keys = query.all()
+            for k in keys:
+                session.expunge(k)
+            return keys
+        finally:
+            session.close()
+
+    def revoke_api_key(self, key_id: int, tenant_id: int) -> bool:
+        session = self.Session()
+        try:
+            ak = session.query(ApiKey).filter(ApiKey.id == key_id, ApiKey.user_id == tenant_id).first()
+            if not ak:
+                return False
+            ak.is_active = False
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            return False
+        finally:
+            session.close()
+
+    def get_api_key(self, raw_key: str) -> ApiKey:
+        from src.api_keys import hash_api_key
+        key_hash = hash_api_key(raw_key)
+        session = self.Session()
+        try:
+            ak = session.query(ApiKey).filter(
+                ApiKey.key_hash == key_hash,
+                ApiKey.is_active == True
+            ).first()
+            if ak:
+                session.expunge(ak)
+            return ak
+        finally:
+            session.close()
+
+    def touch_api_key(self, key_id: int):
+        session = self.Session()
+        try:
+            ak = session.query(ApiKey).filter(ApiKey.id == key_id).first()
+            if ak:
+                ak.last_used_at = datetime.utcnow()
+                session.commit()
+        except Exception:
+            session.rollback()
+        finally:
+            session.close()
+
+
+
 
     def update_asm_scan_status(self, scan_id: int, status: str, progress: int, score: int = None, grade: str = None, tenant_id: int = None) -> AsmScan:
         session = self.Session()
@@ -1806,24 +2213,6 @@ class Database:
             for r in results:
                 session.expunge(r)
             return results
-        finally:
-            session.close()
-
-    def delete_asm_schedule(self, schedule_id: int, tenant_id: int = None) -> bool:
-        session = self.Session()
-        try:
-            query = session.query(AsmSchedule).filter(AsmSchedule.id == schedule_id)
-            if tenant_id is not None:
-                query = query.filter(AsmSchedule.tenant_id == tenant_id)
-            sched = query.first()
-            if not sched:
-                return False
-            session.delete(sched)
-            session.commit()
-            return True
-        except Exception:
-            session.rollback()
-            raise
         finally:
             session.close()
 

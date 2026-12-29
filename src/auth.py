@@ -4,53 +4,109 @@ JWT + bcrypt authentication for multi-tenant SaaS.
 """
 import os
 import hashlib
+import time
 from datetime import datetime, timedelta
+from typing import Optional
 
 import bcrypt
 import jwt
 from fastapi import Request, HTTPException
 
-from src.database import db, User, RefreshToken
+from src.database import User, RefreshToken
+import src.database as _db_mod
+
+db = _db_mod.db
+
+def _get_db():
+    return db
+
+
 
 class AuthenticationError(HTTPException):
     def __init__(self, detail: str = "Authentication required"):
         super().__init__(status_code=401, detail=detail)
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-if not SECRET_KEY:
-    raise RuntimeError("JWT_SECRET_KEY is not configured.")
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
+
+_jwt_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+if not _jwt_secret:
+    raise RuntimeError(
+        "JWT_SECRET_KEY is not configured. Set a strong random secret (>= 32 chars) in environment."
+    )
+SECRET_KEY = _jwt_secret
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 import redis
-try:
-    _redis_auth = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
-    _redis_auth.ping()
-    _use_redis_auth = True
-except Exception:
-    _redis_auth = None
-    _use_redis_auth = False
 
-_fallback_revoked_tokens = set()
+_redis_auth = None
+_redis_retry_after = 0.0
+_fallback_revoked_tokens: dict[str, float] = {}
 
-def blacklist_token(token: str, expires_in_seconds: int = 1800):
-    if _use_redis_auth:
+
+def _get_auth_redis():
+    global _redis_auth, _redis_retry_after
+    if _redis_auth is not None:
+        return _redis_auth
+    if time.monotonic() < _redis_retry_after:
+        return None
+    try:
+        client = redis.Redis.from_url(
+            os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            decode_responses=True,
+        )
+        client.ping()
+        _redis_auth = client
+        return _redis_auth
+    except Exception:
+        _redis_retry_after = time.monotonic() + 30.0
+        return None
+
+
+def _prune_fallback_blacklist() -> None:
+    now = time.time()
+    if len(_fallback_revoked_tokens) > 1000:
+        expired = [tok for tok, exp in _fallback_revoked_tokens.items() if exp <= now]
+        for tok in expired:
+            _fallback_revoked_tokens.pop(tok, None)
+
+
+def blacklist_token(token: str, expires_in_seconds: int = ACCESS_TOKEN_EXPIRE_MINUTES * 60):
+    global _redis_auth, _redis_retry_after
+    exp = time.time() + max(1, int(expires_in_seconds))
+    r = _get_auth_redis()
+    if r is not None:
         try:
-            _redis_auth.setex(f"tf:blacklist:token:{token}", expires_in_seconds, "1")
+            r.setex(f"tf:blacklist:token:{token}", max(1, int(expires_in_seconds)), "1")
+            return
         except Exception:
-            _fallback_revoked_tokens.add(token)
-    else:
-        _fallback_revoked_tokens.add(token)
+            _redis_auth = None
+            _redis_retry_after = time.monotonic() + 30.0
+    _prune_fallback_blacklist()
+    _fallback_revoked_tokens[token] = exp
+
 
 def is_token_blacklisted(token: str) -> bool:
-    if _use_redis_auth:
+    global _redis_auth, _redis_retry_after
+    r = _get_auth_redis()
+    if r is not None:
         try:
-            return bool(_redis_auth.exists(f"tf:blacklist:token:{token}"))
+            return bool(r.exists(f"tf:blacklist:token:{token}"))
         except Exception:
-            return token in _fallback_revoked_tokens
-    return token in _fallback_revoked_tokens
+            _redis_auth = None
+            _redis_retry_after = time.monotonic() + 30.0
+    exp = _fallback_revoked_tokens.get(token)
+    if exp is None:
+        return False
+    if exp <= time.time():
+        _fallback_revoked_tokens.pop(token, None)
+        return False
+    return True
 
 
 def hash_password(password: str) -> str:
@@ -61,7 +117,7 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
 
 
-def create_access_token(user_id: int, email: str) -> str:
+def create_access_token(user_id: int, email: str, role: Optional[str] = None) -> str:
     payload = {
         "sub": str(user_id),
         "email": email,
@@ -69,6 +125,8 @@ def create_access_token(user_id: int, email: str) -> str:
         "exp": datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
         "iat": datetime.utcnow(),
     }
+    if role:
+        payload["role"] = role
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -84,7 +142,8 @@ def create_refresh_token(user_id: int) -> str:
     token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
     # Store hash in DB
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    session = db.Session()
+    session = _get_db().Session()
+
     try:
         rt = RefreshToken(
             user_id=user_id,
@@ -154,6 +213,19 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
+def decode_access_token(token: str) -> Optional[dict]:
+    try:
+        if is_token_blacklisted(token):
+            return None
+        payload = decode_token(token)
+        if payload.get("type") != "access":
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+
 def get_current_user(request: Request) -> User:
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
@@ -166,7 +238,8 @@ def get_current_user(request: Request) -> User:
     if payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="Invalid token type")
     user_id = int(payload["sub"])
-    session = db.Session()
+    session = _get_db().Session()
+
     try:
         user = session.query(User).filter(User.id == user_id, User.is_active == True).first()
         if not user:
@@ -199,12 +272,27 @@ def get_current_user_optional(request: Request):
 
 def revoke_refresh_token(token: str):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    session = db.Session()
+    session = _get_db().Session()
+
     try:
         rt = session.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
         if rt:
             rt.revoked = True
             session.commit()
+    finally:
+        session.close()
+
+
+def revoke_all_user_refresh_tokens(user_id: int) -> int:
+    session = _get_db().Session()
+    try:
+        updated = (
+            session.query(RefreshToken)
+            .filter(RefreshToken.user_id == user_id, RefreshToken.revoked == False)
+            .update({"revoked": True}, synchronize_session=False)
+        )
+        session.commit()
+        return int(updated or 0)
     finally:
         session.close()
 
@@ -215,7 +303,8 @@ def validate_refresh_token(token: str) -> int:
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail="Invalid token type")
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    session = db.Session()
+    session = _get_db().Session()
+
     try:
         rt = session.query(RefreshToken).filter(
             RefreshToken.token_hash == token_hash,

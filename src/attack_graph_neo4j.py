@@ -70,12 +70,12 @@ def upsert_event(event: dict, tenant_id: int) -> dict:
 
     cypher = """
     MERGE (t:Tenant {id: $tenant_id})
-    MERGE (u:User {name: $user})
+    MERGE (u:User {name: $user, tenant_id: $tenant_id})
     MERGE (t)-[:OWNS]->(u)
-    MERGE (r:Resource {path: $resource})
-    MERGE (i:IP {addr: $ip})
+    MERGE (r:Resource {path: $resource, tenant_id: $tenant_id})
+    MERGE (i:IP {addr: $ip, tenant_id: $tenant_id})
     CREATE (u)-[:DID {risk: $risk, ts: $ts, attack_type: $atype, tenant_id: $tenant_id}]->(r)
-    MERGE (i)-[a:ATTACKED]->(u) ON CREATE SET a.first_seen = $ts SET a.last_seen = $ts
+    MERGE (i)-[a:ATTACKED {tenant_id: $tenant_id}]->(u) ON CREATE SET a.first_seen = $ts SET a.last_seen = $ts
     """
     try:
         with driver.session() as s:
@@ -101,7 +101,8 @@ def get_graph(tenant_id: int = None, limit: int = 200) -> dict:
     cypher = f"""
     MATCH (u:User)-[d:DID]->(r:Resource)
     {where}
-    OPTIONAL MATCH (i:IP)-[:ATTACKED]->(u)
+    OPTIONAL MATCH (i:IP)-[a:ATTACKED]->(u)
+    WHERE a IS NULL OR a.tenant_id = d.tenant_id
     RETURN u.name AS user, r.path AS resource, i.addr AS ip,
            d.risk AS risk, d.attack_type AS attack_type, d.ts AS ts
     ORDER BY d.ts DESC

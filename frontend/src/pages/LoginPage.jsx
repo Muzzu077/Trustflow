@@ -304,7 +304,7 @@ export default function LoginPage({ onLogin }) {
           )}
 
           <hr className="ed-rule-hair" />
-          <div className="auth-audit ed-mono">All activity is monitored &amp; logged · MIT license</div>
+          <div className="auth-audit ed-mono">All activity is monitored &amp; logged · © 2026 TrustFlow</div>
         </motion.section>
       </div>
     </div>

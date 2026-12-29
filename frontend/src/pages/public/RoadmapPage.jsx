@@ -8,7 +8,7 @@ const roadmap = [
     status: 'done',
     items: [
       'Multi-tenant SOC dashboard with 20+ pages',
-      'Hybrid detection engine: 17 YAML rules + Isolation Forest + UEBA',
+      'Hybrid detection engine: 20 YAML rules + UEBA baselines',
       'SDK integration for Node (Express) and Python',
       'JWT auth + MFA (TOTP), bcrypt password hashing',
       'SOAR playbooks: built-in + visual custom builder',

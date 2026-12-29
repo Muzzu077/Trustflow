@@ -86,4 +86,4 @@ application = TrustFlowMiddleware(
 
 ## License
 
-MIT
+Proprietary — Copyright (c) 2026 TrustFlow. All rights reserved. See [LICENSE](LICENSE).

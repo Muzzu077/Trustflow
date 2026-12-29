@@ -6,5 +6,9 @@ setup(
     packages=find_packages(),
     python_requires='>=3.7',
     description='TrustFlow SDK for Python',
+    license='Proprietary',
+    classifiers=[
+        'License :: Other/Proprietary License',
+    ],
     # zero dependencies
 )

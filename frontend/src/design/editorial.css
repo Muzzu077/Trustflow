@@ -6,7 +6,7 @@
    Loaded once at the app root via App.jsx.
    ══════════════════════════════════════════════════════════════════════════ */
 
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:ital,wght@0,400..500;1,400..500&display=swap');
+/* Fonts loaded once in frontend/index.html */
 
 :root {
   /* ─── Editorial palette ──────────────────────────────────

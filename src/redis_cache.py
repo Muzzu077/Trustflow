@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Optional
 
 try:
@@ -24,26 +25,34 @@ except ImportError:  # pragma: no cover — redis is in requirements.txt
 
 
 _client: Optional["_redis.Redis"] = None
-_client_failed: bool = False  # latched after first connection failure to avoid repeated retries
+_retry_after: float = 0.0
+_RETRY_BACKOFF_SECONDS: float = 30.0
 
 
 def _get_client():
-    global _client, _client_failed
-    if _client_failed:
-        return None
+    global _client, _retry_after
     if _client is not None:
         return _client
+    if time.monotonic() < _retry_after:
+        return None
     if _redis is None:
-        _client_failed = True
+        _retry_after = time.monotonic() + _RETRY_BACKOFF_SECONDS
         return None
     url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     try:
-        _client = _redis.from_url(url, socket_connect_timeout=2, socket_timeout=2, decode_responses=True)
-        _client.ping()
+        client = _redis.from_url(url, socket_connect_timeout=2, socket_timeout=2, decode_responses=True)
+        client.ping()
+        _client = client
     except Exception:
-        _client_failed = True
+        _retry_after = time.monotonic() + _RETRY_BACKOFF_SECONDS
         _client = None
     return _client
+
+
+def _invalidate_client() -> None:
+    global _client, _retry_after
+    _client = None
+    _retry_after = time.monotonic() + _RETRY_BACKOFF_SECONDS
 
 
 def is_available() -> bool:
@@ -60,6 +69,7 @@ def get_json(key: str) -> Optional[dict]:
             return None
         return json.loads(raw)
     except Exception:
+        _invalidate_client()
         return None
 
 
@@ -71,6 +81,7 @@ def set_json(key: str, value: dict, ttl_seconds: int) -> bool:
         c.set(key, json.dumps(value), ex=ttl_seconds)
         return True
     except Exception:
+        _invalidate_client()
         return False
 
 
@@ -98,6 +109,7 @@ def incr_with_window(key: str, window_seconds: int) -> int:
         result = pipe.execute()
         return int(result[2])
     except Exception:
+        _invalidate_client()
         return 0
 
 

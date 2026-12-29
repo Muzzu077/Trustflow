@@ -1,25 +1,19 @@
 # ─── TrustFlow Production Stack ─────────────────────────────────────────────
-# Services:
-#   1. postgres  — PostgreSQL database (sole source of truth)
-#   2. redis     — Cache layer
+# Services (unified ingestion architecture):
+#   1. postgres  — TimescaleDB / PostgreSQL (source of truth)
+#   2. redis     — Cache, rate limiting, and Redis Streams ingest queue
 #   3. api       — FastAPI backend (REST + WebSocket)
-#   4. ingestion — Log ingestion + ML processing service
+#   4. worker    — Async Redis Streams consumer (detection, triage, alerts, SOAR)
 #   5. frontend  — React/Vite production build (served via nginx)
 #
 # Usage:
-#   docker compose up -d                 # Start full stack
-#   docker compose logs -f api           # Follow API logs
-#   docker compose down                  # Stop (keeps data)
-#   docker compose down -v               # Stop + drop database
-#   docker compose exec api python -m src.bootstrap_admin --email you@x.com
+#   docker compose up -d
+#   docker compose logs -f api worker
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
 
   postgres:
-    # TimescaleDB = Postgres 16 + time-series extension (hypertables, compression).
-    # shared_preload_libraries must be set via command: the image's init scripts
-    # only run on a fresh volume, so existing deployments would miss it otherwise.
     image: timescale/timescaledb:2.15.2-pg16
     container_name: trustflow-postgres
     command: postgres -c shared_preload_libraries=timescaledb
@@ -45,12 +39,14 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-trustflowsecretredis}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD:-trustflowsecretredis} ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping"]
       interval: 5s
       timeout: 3s
       retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
     restart: unless-stopped
 
   api:
@@ -60,8 +56,12 @@ services:
     container_name: trustflow-api
     environment:
       DATABASE_URL:       postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trustflow}
-      REDIS_URL:          redis://:${REDIS_PASSWORD:-trustflowsecretredis}@redis:6379/0
+      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      REDIS_URL:          redis://:${REDIS_PASSWORD}@redis:6379/0
       JWT_SECRET_KEY:     ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
+      APP_BASE_URL:       ${APP_BASE_URL:-http://localhost:3000}
+      ADMIN_EMAIL:        ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD:     ${ADMIN_PASSWORD:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
       OTX_API_KEY:        ${OTX_API_KEY:-}
@@ -72,19 +72,23 @@ services:
       TWILIO_AUTH_TOKEN:  ${TWILIO_AUTH_TOKEN:-}
       TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}
       TO_WHATSAPP:        ${TO_WHATSAPP:-}
+      SMTP_HOST:          ${SMTP_HOST:-}
+      SMTP_PORT:          ${SMTP_PORT:-587}
+      SMTP_USER:          ${SMTP_USER:-}
+      SMTP_PASS:          ${SMTP_PASS:-}
+      EMAIL_FROM:         ${EMAIL_FROM:-}
       ENABLE_TELEGRAM:    ${ENABLE_TELEGRAM:-false}
       ENABLE_WHATSAPP:    ${ENABLE_WHATSAPP:-false}
-      ENABLE_ML_INGEST:   ${ENABLE_ML_INGEST:-false}
-      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      ENABLE_EMAIL:       ${ENABLE_EMAIL:-false}
       LOG_COMPRESSION_AFTER_DAYS: ${LOG_COMPRESSION_AFTER_DAYS:-7}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://localhost,http://localhost:80}
-      ASM_MAX_WORKERS: ${ASM_MAX_WORKERS:-3}
-      ASM_SCAN_TIMEOUT: ${ASM_SCAN_TIMEOUT:-600}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173}
+      TRUSTED_PROXY_IPS:  ${TRUSTED_PROXY_IPS:-127.0.0.1,::1}
+      METRICS_TOKEN:      ${METRICS_TOKEN:-}
       AUTH_RATE_LIMIT_LOGIN: ${AUTH_RATE_LIMIT_LOGIN:-10}
       AUTH_RATE_LIMIT_REGISTER: ${AUTH_RATE_LIMIT_REGISTER:-5}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,7 +98,7 @@ services:
       - ./data:/app/data
       - ./logs_ingest:/app/logs_ingest
       - ./models:/app/models
-    command: uvicorn run:app --host 0.0.0.0 --port 8000 --workers 1
+    # Uses Dockerfile CMD ["/app/startup.sh"] so schema_repair + bootstrap_admin run
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -109,7 +113,8 @@ services:
     container_name: trustflow-worker
     environment:
       DATABASE_URL:       postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trustflow}
-      REDIS_URL:          redis://:${REDIS_PASSWORD:-trustflowsecretredis}@redis:6379/0
+      TIMESERIES_DATABASE_URL: ${TIMESERIES_DATABASE_URL:-}
+      REDIS_URL:          redis://:${REDIS_PASSWORD}@redis:6379/0
       JWT_SECRET_KEY:     ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
@@ -121,14 +126,16 @@ services:
       TWILIO_AUTH_TOKEN:  ${TWILIO_AUTH_TOKEN:-}
       TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}
       TO_WHATSAPP:        ${TO_WHATSAPP:-}
+      SMTP_HOST:          ${SMTP_HOST:-}
+      SMTP_PORT:          ${SMTP_PORT:-587}
+      SMTP_USER:          ${SMTP_USER:-}
+      SMTP_PASS:          ${SMTP_PASS:-}
+      EMAIL_FROM:         ${EMAIL_FROM:-}
       ENABLE_TELEGRAM:    ${ENABLE_TELEGRAM:-false}
       ENABLE_WHATSAPP:    ${ENABLE_WHATSAPP:-false}
-      ENABLE_ML_INGEST:   ${ENABLE_ML_INGEST:-false}
-      RETRAIN_MIN_FEEDBACK: ${RETRAIN_MIN_FEEDBACK:-50}
-      RETRAIN_FP_THRESHOLD: ${RETRAIN_FP_THRESHOLD:-15}
-      CUDA_VISIBLE_DEVICES: ""
-      TF_CPP_MIN_LOG_LEVEL: "3"
-      TF_ENABLE_ONEDNN_OPTS: "0"
+      ENABLE_EMAIL:       ${ENABLE_EMAIL:-false}
+      INGEST_STREAM:      ${INGEST_STREAM:-trustflow:ingest}
+      INGEST_STREAM_MAXLEN: ${INGEST_STREAM_MAXLEN:-100000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -140,43 +147,7 @@ services:
       - ./models:/app/models
     command: python -m src.ingest_worker
     healthcheck:
-      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q ingest_worker"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-    restart: unless-stopped
-
-  ingestion:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-    container_name: trustflow-ingestion
-    environment:
-      DATABASE_URL:       postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trustflow}
-      REDIS_URL:          redis://:${REDIS_PASSWORD:-trustflowsecretredis}@redis:6379/0
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      ABUSEIPDB_API_KEY:  ${ABUSEIPDB_API_KEY:-}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_ID:   ${TELEGRAM_CHAT_ID:-}
-      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
-      TWILIO_AUTH_TOKEN:  ${TWILIO_AUTH_TOKEN:-}
-      TO_WHATSAPP:        ${TO_WHATSAPP:-}
-      ENABLE_TELEGRAM:    ${ENABLE_TELEGRAM:-false}
-      ENABLE_WHATSAPP:    ${ENABLE_WHATSAPP:-false}
-      # Suppress TensorFlow CUDA errors (no GPU in container)
-      CUDA_VISIBLE_DEVICES: ""
-      TF_CPP_MIN_LOG_LEVEL: "3"
-      TF_ENABLE_ONEDNN_OPTS: "0"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    volumes:
-      - ./data:/app/data
-      - ./logs_ingest:/app/logs_ingest
-      - ./models:/app/models
-    command: python -m src.ingestion_service
-    healthcheck:
-      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q ingestion_service"]
+      test: ["CMD-SHELL", "python -c \"import src.redis_cache as r; exit(0 if r.is_available() else 1)\""]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -190,8 +161,6 @@ services:
         VITE_API_URL: ${VITE_API_URL:-/}
     container_name: trustflow-frontend
     environment:
-      # Injected into nginx.conf at container start via envsubst.
-      # On Dokploy, override this with the real API domain in the Environment tab.
       API_URL: ${API_URL:-http://api:8000}
     ports:
       - "80:8080"
@@ -205,7 +174,6 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
-
 
 volumes:
   postgres_data:

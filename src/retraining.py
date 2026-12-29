@@ -265,3 +265,11 @@ def run_retraining(force: bool = False) -> dict:
         _save_status(status)
         _release_lock()
     return result
+
+
+def start_retrain_background():
+    import threading
+    t = threading.Thread(target=run_retraining, daemon=True)
+    t.start()
+    return {"status": "started", "message": "Retraining job started in background thread"}
+

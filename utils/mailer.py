@@ -74,7 +74,10 @@ PASSWORD_RESET_SUBJECT = "Reset your TrustFlow access key"
 
 def render_password_reset_email(*, display_name: str, reset_url: str, minutes_valid: int) -> tuple[str, str]:
     """Return (html, text) versions of the reset email, editorial styled."""
+    import html as _html
     display_name = display_name or "operator"
+    esc_name = _html.escape(display_name, quote=True)
+    esc_url = _html.escape(reset_url, quote=True)
 
     text = (
         f"Hi {display_name},\n\n"
@@ -105,14 +108,14 @@ def render_password_reset_email(*, display_name: str, reset_url: str, minutes_va
             </tr>
             <tr>
               <td style="font-size:15px; line-height:1.65; color:#3B3630; padding-bottom:24px;">
-                Hi {display_name}, someone (hopefully you) asked to reset the access
+                Hi {esc_name}, someone (hopefully you) asked to reset the access
                 key for your TrustFlow account. Follow the link below to set a new
                 one. It expires in <strong>{minutes_valid} minutes</strong>.
               </td>
             </tr>
             <tr>
               <td align="left" style="padding:8px 0 24px;">
-                <a href="{reset_url}" style="display:inline-block; background:#14110F; color:#EDE7DC; text-decoration:none; font-weight:600; font-size:14px; padding:14px 22px; border-radius:0;">
+                <a href="{esc_url}" style="display:inline-block; background:#14110F; color:#EDE7DC; text-decoration:none; font-weight:600; font-size:14px; padding:14px 22px; border-radius:0;">
                   Reset access key &nbsp;&rarr;
                 </a>
               </td>
@@ -120,7 +123,7 @@ def render_password_reset_email(*, display_name: str, reset_url: str, minutes_va
             <tr>
               <td style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size:11px; color:#7B7268; line-height:1.6; padding-bottom:8px; word-break:break-all;">
                 Or paste this into your browser:<br>
-                <span style="color:#14110F;">{reset_url}</span>
+                <span style="color:#14110F;">{esc_url}</span>
               </td>
             </tr>
             <tr>
@@ -132,7 +135,7 @@ def render_password_reset_email(*, display_name: str, reset_url: str, minutes_va
             </tr>
             <tr>
               <td style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size:10px; letter-spacing:0.2em; text-transform:uppercase; color:#7B7268; padding-top:24px;">
-                TrustFlow · Vol. I · Issue 07 · 2026 · MIT license
+                TrustFlow · Security Notification · 2026 · Proprietary
               </td>
             </tr>
           </table>

@@ -18,7 +18,7 @@ import WireTicker      from '../design/WireTicker';
 import KineticStatement from '../design/KineticStatement';
 import MagneticButton  from '../design/MagneticButton';
 
-const GITHUB_URL = 'https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring';
+const GITHUB_URL = 'https://github.com/Muzzu077/Trustflow';
 
 /* ═══════════════════════════════════════════════════════════════════════
    Reveal — scroll-triggered fade-in with staggered children support
@@ -88,7 +88,7 @@ function Masthead() {
       <div className="ed-masthead-line ed-mono">
         <span>VOL. I</span>
         <span>ISSUE 07 · 2026</span>
-        <span>MULTI-TENANT · MIT LICENSED</span>
+        <span>MULTI-TENANT · PROPRIETARY SAAS</span>
         <span className="live-dot"><span />LIVE</span>
       </div>
 
@@ -167,7 +167,7 @@ function Hero() {
         <div className="ed-hero-left">
           <div className="ed-hero-side ed-mono">
             <div>ORIGIN</div>
-            <div className="ed-hero-side-val">Open Source · MIT</div>
+            <div className="ed-hero-side-val">Multi-Tenant SaaS</div>
             <div className="ed-hero-side-sep" />
             <div>STACK</div>
             <div className="ed-hero-side-val">FastAPI · React 19 · Postgres 16 · Redis 7</div>
@@ -188,10 +188,10 @@ function Hero() {
 
           <Reveal delay={0.15}>
             <p className="ed-hero-dek ed-dek">
-              An open-source, multi-tenant SOC platform. Hybrid signature +
-              statistical UEBA + Isolation Forest anomaly detection, MITRE ATT&amp;CK
-              mapping, SOAR playbooks, and SOC 2 / ISO 27001 evidence — one
-              deployable Docker stack, zero licensing tax.
+              A multi-tenant SOC platform for application and API defense.
+              Deterministic YAML rules, per-tenant statistical UEBA baselines,
+              MITRE ATT&amp;CK mapping, SOAR playbooks, and audit reporting —
+              deployed as a single stack.
             </p>
           </Reveal>
 
@@ -219,18 +219,18 @@ function Hero() {
         <div className="ed-hero-right">
           <div className="ed-hero-byline ed-mono">
             <div>FILED FROM</div>
-            <div className="ed-hero-side-val">Localhost · Everywhere</div>
+            <div className="ed-hero-side-val">Cloud or Self-Hosted</div>
             <div className="ed-hero-side-sep" />
-            <div>MEASURED</div>
+            <div>DETECTION</div>
             <div className="ed-hero-side-val">
-              <AnimatedNumber value={68} />ms end-to-end<br />
-              <AnimatedNumber value={20} /> hot-reload rules<br />
-              <AnimatedNumber value={15} /> attack classes
+              <AnimatedNumber value={20} /> hot-reload YAML rules<br />
+              Per-tenant UEBA baselines<br />
+              Async AI triage (M5)
             </div>
             <div className="ed-hero-side-sep" />
-            <div>NOT CLAIMED</div>
+            <div>TRANSPARENCY</div>
             <div className="ed-hero-side-val" style={{ fontStyle: 'italic', color: 'var(--ed-ink-faint)' }}>
-              No 99.99% SLA. No Fortune 500 logos. See <a href="/benchmarks">/benchmarks</a>.
+              No fabricated SLAs or 100% accuracy claims. See <a href="/benchmarks">/benchmarks</a>.
             </div>
           </div>
         </div>
@@ -362,9 +362,9 @@ tax of a pure ML classifier.`,
                 </div>
               ))}
             </div>
-            <div className="ed-story-read ed-mono">
-              Read More <ArrowUpRight size={12} />
-            </div>
+            <a href="/benchmarks" className="ed-story-read ed-mono" style={{ textDecoration: 'none' }}>
+              Read Architecture <ArrowUpRight size={12} />
+            </a>
           </article>
         </Reveal>
 
@@ -415,11 +415,11 @@ function FieldManual() {
                 <span className="ed-terminal-file">app.js</span>
               </div>
               <pre className="ed-terminal-body">
-{`import { trustFlow } from '@trustflow/node';
+{`import { trustFlow } from 'trustflow-sdk';
 
 app.use(trustFlow({
   apiKey: process.env.TRUSTFLOW_KEY,
-  mode: 'autonomous',
+  endpoint: process.env.TRUSTFLOW_ENDPOINT,
 }));
 
 // That's it. Every request becomes an event.
@@ -458,7 +458,7 @@ function Pricing() {
     {
       roman: 'I',
       name: 'Community',
-      tagline: 'Self-hosted. Open source. Forever.',
+      tagline: 'Evaluate TrustFlow in a single-tenant workspace.',
       priceMonthly: 0, priceAnnual: 0,
       cta: 'Start Free',
       onClick: () => navigate('/register'),
@@ -675,9 +675,8 @@ function Colophon() {
       title: 'Resources',
       links: [
         { label: 'Documentation', href: '/docs', internal: true },
-        { label: 'API Reference', href: '/api/v1/docs', external: true },
+        { label: 'API Docs (OpenAPI)', href: '/openapi.json', external: true },
         { label: 'Status',        href: '/status', internal: true },
-        { label: 'GitHub',        href: GITHUB_URL, external: true },
       ],
     },
     {
@@ -702,12 +701,11 @@ function Colophon() {
             <div className="ed-nav-brand-name ed-hed">TrustFlow</div>
           </div>
           <p className="ed-body">
-            Open-source multi-tenant SOC platform. Hybrid rule + statistical + ML
+            Proprietary multi-tenant SOC platform. Hybrid rule + statistical
             detection, SOAR automation, and compliance evidence in one Docker stack.
           </p>
           <div className="ed-colophon-socials">
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-cursor="hover" aria-label="GitHub"><Github size={16} /></a>
-            <a href="https://twitter.com" target="_blank" rel="noopener noreferrer" data-cursor="hover" aria-label="Twitter"><Twitter size={16} /></a>
           </div>
         </div>
 
@@ -734,7 +732,7 @@ function Colophon() {
       </div>
 
       <div className="ed-colophon-bottom ed-mono">
-        <span>© 2026 TRUSTFLOW · SET IN FRAUNCES &amp; INSTRUMENT SANS · MIT LICENSE</span>
+        <span>© 2026 TRUSTFLOW · ALL RIGHTS RESERVED</span>
       </div>
     </footer>
   );

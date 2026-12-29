@@ -8,8 +8,8 @@ conditions:
   - field: resource
     operator: regex
     patterns:
-      - "['\"].*OR.*['\"]"
-      - "UNION\\s+SELECT"
+      - "['\"]\\s*(?:OR|AND)\\s+['\"]?[a-z0-9_]+['\"]?\\s*=\\s*['\"]?[a-z0-9_]+"
+      - "UNION\\s+(?:ALL\\s+)?SELECT"
       - "--\\s*$"
       - "1\\s*=\\s*1"
       - "DROP\\s+TABLE"

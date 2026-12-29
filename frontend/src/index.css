@@ -1,10 +1,8 @@
 /* ==========================================================
-   TrustFlow — Editorial Parchment Design System v6.0
-   Aesthetic: FT / New Yorker newsprint meets SOC terminal
-   Fonts: Fraunces (display variable) + Instrument Sans (body) + JetBrains Mono (data)
+   TrustFlow — Dual-Theme SOC Design System
+   Dark-first SOC console + Light editorial toggle
+   Fonts loaded once in frontend/index.html
    ========================================================== */
-
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:ital,wght@0,400..500;1,400..500&display=swap');
 
 /* ─── Design Tokens ──────────────────────────────────────── */
 :root {
@@ -18,6 +16,7 @@
   --bg-card-solid: #F0EBE1;
   --bg-glass: rgba(255, 255, 255, 0.35);
   --bg-glass-heavy: rgba(255, 255, 255, 0.65);
+  --topbar-bg: rgba(237, 231, 220, 0.88);
 
   /* Accent Palette — forest green primary + burnt orange accent */
   --accent: #364D3B;          /* forest green (ed-forest) */
@@ -76,6 +75,59 @@
   --duration-slow: 0.6s;
 }
 
+/* ─── Dark SOC Console Theme ─────────────────────────────── */
+[data-theme="dark"] {
+  --bg-base: #0B0F14;
+  --bg-warm: #0E1319;
+  --bg-surface: #111820;
+  --bg-elevated: #161E29;
+  --bg-hover: #1D2736;
+  --bg-card: #131B24;
+  --bg-card-solid: #131B24;
+  --bg-glass: rgba(22, 30, 41, 0.72);
+  --bg-glass-heavy: rgba(22, 30, 41, 0.92);
+  --topbar-bg: rgba(14, 19, 25, 0.88);
+
+  --accent: #4E9A6F;
+  --accent-light: #64B586;
+  --accent-warm: #EA580C;
+  --accent-red: #F87171;
+  --accent-red-light: #FCA5A5;
+  --accent-amber: #FBBF24;
+  --accent-amber-light: #FCD34D;
+  --accent-blue: #60A5FA;
+  --accent-blue-light: #93C5FD;
+  --accent-green: #34D399;
+  --accent-purple: #A78BFA;
+
+  --text-primary: #E6EDF3;
+  --text-secondary: #B1BAC4;
+  --text-muted: #8B949E;
+  --text-faint: #6E7681;
+
+  --border-dim: rgba(240, 246, 252, 0.08);
+  --border-mid: rgba(240, 246, 252, 0.14);
+  --border-bright: rgba(240, 246, 252, 0.24);
+  --border-light: rgba(240, 246, 252, 0.08);
+  --border-accent: rgba(78, 154, 111, 0.4);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 20px 48px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 4px 14px rgba(78, 154, 111, 0.28);
+}
+
+[data-theme="dark"] .sidebar {
+  background: linear-gradient(180deg, var(--bg-warm) 0%, var(--bg-base) 100%);
+  border-right: 1px solid var(--border-dim);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .data-table th {
+  background: var(--bg-elevated);
+}
+
 /* ─── Reset ──────────────────────────────────────────────── */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -98,27 +150,8 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Newsprint grain overlay */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.08 0 0 0 0 0.07 0 0 0 0 0.06 0 0 0 0.5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  pointer-events: none;
-  z-index: 9998;
-  opacity: 0.22;
-  mix-blend-mode: multiply;
-}
-
-/* Subtle parchment vignette */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9997;
-  background: radial-gradient(ellipse 120% 80% at 50% 50%, transparent 60%, rgba(20, 17, 15, 0.04) 100%);
-}
+/* Grain & vignette overlays removed from authenticated console to avoid
+   double-stacked full-screen SVG filters and preserve crisp SOC legibility. */
 
 /* ─── Layout ─────────────────────────────────────────────── */
 .app-layout {

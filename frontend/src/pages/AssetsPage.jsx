@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Laptop, ShieldAlert, Upload, Plus, RefreshCw, AlertTriangle, ShieldCheck } from 'lucide-react';
-import { request } from '../api/client';
+import { request, importVulnerabilityScan } from '../api/client';
 
 export default function AssetsPage() {
   const [assets, setAssets] = useState([]);
@@ -75,30 +75,11 @@ export default function AssetsPage() {
     setSubmitting(true);
     setMessage('Parsing scan file... Please wait.');
     try {
-      const formData = new FormData();
-      formData.append('file', importFile);
-      formData.append('scanner_type', importType);
-
-      // We call backend with FormData. Since client.js request wrapper processes JSON stringify by default,
-      // we'll make a direct fetch to preserve multipart/form-data.
-      const tokens = JSON.parse(localStorage.getItem('tp_tokens') || '{}');
-      const resp = await fetch('/api/v1/vulnerabilities/import', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${tokens.access_token}`
-        },
-        body: formData
-      });
-      
-      const res = await resp.json();
-      if (resp.ok) {
-        setMessage(res.message || 'Scan imported successfully!');
-        fetchData();
-      } else {
-        setMessage(`Error: ${res.detail || 'Failed to import scan.'}`);
-      }
+      const res = await importVulnerabilityScan(importFile, importType);
+      setMessage(res?.message || 'Scan imported successfully!');
+      fetchData();
     } catch (err) {
-      setMessage('Failed to upload/import scan file.');
+      setMessage(`Error: ${err?.response?.data?.detail || 'Failed to import scan.'}`);
     } finally {
       setSubmitting(false);
     }

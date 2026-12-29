@@ -1,11 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Shield, ArrowRight, Github, Twitter, ExternalLink } from 'lucide-react';
+import { Shield, ArrowRight, ExternalLink } from 'lucide-react';
 import '../../design/editorial.css';
 import '../LandingPage.css';
 import './PublicPages.css';
-
-const GITHUB_URL = 'https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring';
 
 /**
  * PublicLayout wraps every non-authenticated public page (Security, Docs, Benchmarks, Status)
@@ -32,7 +30,7 @@ export default function PublicLayout({ eyebrow, title, subtitle, children }) {
         <div className="ed-masthead-line ed-mono">
           <span>VOL. I</span>
           <span>ISSUE 07 · 2026</span>
-          <span>MULTI-TENANT · MIT LICENSED</span>
+          <span>MULTI-TENANT · PROPRIETARY SAAS</span>
           <span className="live-dot"><span />LIVE</span>
         </div>
 
@@ -87,12 +85,12 @@ export default function PublicLayout({ eyebrow, title, subtitle, children }) {
               <div className="ed-nav-brand-name ed-hed">TrustFlow</div>
             </div>
             <p className="ed-body" style={{ marginTop: 12, fontSize: '0.9rem', lineHeight: 1.6 }}>
-              Open-source multi-tenant SOC platform. Hybrid rule + statistical + ML
+              Proprietary multi-tenant SOC platform. Hybrid rule + statistical
               detection, SOAR automation, and compliance evidence in one Docker stack.
             </p>
             <div className="ed-colophon-socials" style={{ marginTop: 16, display: 'flex', gap: 12 }}>
-              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" aria-label="GitHub"><Github size={16} /></a>
-              <a href="https://twitter.com" target="_blank" rel="noopener noreferrer" aria-label="Twitter"><Twitter size={16} /></a>
+              <Link to="/security" style={{ fontSize: '0.8rem' }}>Security Center</Link>
+              <Link to="/status" style={{ fontSize: '0.8rem' }}>Status</Link>
             </div>
           </div>
 
@@ -106,13 +104,10 @@ export default function PublicLayout({ eyebrow, title, subtitle, children }) {
             <div className="ed-colophon-col">
               <h5 className="ed-mono">RESOURCES</h5>
               <Link to="/docs">Documentation</Link>
-              <a href="/api/v1/docs" target="_blank" rel="noopener noreferrer">
-                API Reference <ExternalLink size={10} style={{ opacity: 0.5, marginLeft: 4 }} />
+              <a href="/openapi.json" target="_blank" rel="noopener noreferrer">
+                OpenAPI Schema <ExternalLink size={10} style={{ opacity: 0.5, marginLeft: 4 }} />
               </a>
               <Link to="/status">Status</Link>
-              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
-                GitHub <ExternalLink size={10} style={{ opacity: 0.5, marginLeft: 4 }} />
-              </a>
             </div>
             <div className="ed-colophon-col">
               <h5 className="ed-mono">COMPANY &amp; LEGAL</h5>
@@ -125,7 +120,7 @@ export default function PublicLayout({ eyebrow, title, subtitle, children }) {
         </div>
 
         <div className="ed-colophon-bottom ed-mono" style={{ marginTop: 32, paddingTop: 16, borderTop: '1px solid var(--ed-rule-hair)' }}>
-          <span>© 2026 TRUSTFLOW · SET IN FRAUNCES &amp; INSTRUMENT SANS · MIT LICENSE</span>
+          <span>© 2026 TRUSTFLOW · ALL RIGHTS RESERVED</span>
         </div>
       </footer>
     </div>

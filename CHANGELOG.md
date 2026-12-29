@@ -54,5 +54,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - All API keys are stored as SHA-256 hashes.
 - Every ORM query is scoped by `tenant_id` + `application_id`.
 
-[Unreleased]: https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring/compare/v1.0.0-mvp...HEAD
-[1.0.0-mvp]: https://github.com/Muzzu077/Threat-Detection-and-Risk-Scoring/releases/tag/v1.0.0-mvp
+[Unreleased]: https://github.com/Muzzu077/Trustflow/compare/v1.0.0-mvp...HEAD
+[1.0.0-mvp]: https://github.com/Muzzu077/Trustflow/releases/tag/v1.0.0-mvp

@@ -4,18 +4,37 @@ Pipes high-risk events into the customer's existing SOC tooling.
 
 Supported targets (per-tenant config in NotificationPreference):
     splunk   — HTTP Event Collector (HEC), token auth
-    elastic  — _bulk index API, optional Basic auth via token
+    elastic  — _bulk index API, optional ApiKey auth
     datadog  — /v1/input logs API, DD-API-KEY header
-    webhook  — generic HTTPS POST with Bearer token
+    webhook  — generic HTTPS POST with optional Bearer token
 
-All transports are best-effort and time out at 5s. Failures are logged and
-swallowed so they never block the ingest path.
+All transports enforce SSRF validation, TLS certificate verification,
+no redirect following, and a 5s timeout.
 """
 import json
+import re
 from datetime import datetime
 import requests
 
+from src.net_safety import validate_outbound_url
+
 _TIMEOUT = 5.0
+_INDEX_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+
+
+def _cef_escape(val) -> str:
+    s = str(val if val is not None else "")
+    return (
+        s.replace("\\", "\\\\")
+         .replace("=", "\\=")
+         .replace("\r", " ")
+         .replace("\n", " ")
+    )
+
+
+def _cef_header_escape(val) -> str:
+    s = str(val if val is not None else "")
+    return s.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
 def _to_cef(event: dict, incident_id: int) -> str:
@@ -23,20 +42,27 @@ def _to_cef(event: dict, incident_id: int) -> str:
     risk = float(event.get("risk_score", 0))
     severity = min(10, max(1, int(risk / 10)))
     fields = {
-        "src":      event.get("ip", ""),
-        "suser":    event.get("user", ""),
-        "request":  event.get("resource", ""),
-        "act":      event.get("action", ""),
-        "outcome":  event.get("status", ""),
-        "cs1":      event.get("attack_type", ""),
-        "cs1Label": "AttackType",
-        "cn1":      str(int(risk)),
-        "cn1Label": "RiskScore",
-        "msg":      (event.get("explanation", "") or "").replace("\n", " ")[:500],
+        "src":        event.get("ip", ""),
+        "suser":      event.get("user", ""),
+        "request":    event.get("resource", ""),
+        "act":        event.get("action", ""),
+        "outcome":    event.get("status", ""),
+        "cs1":        event.get("attack_type", ""),
+        "cs1Label":   "AttackType",
+        "cn1":        str(int(risk)),
+        "cn1Label":   "RiskScore",
+        "msg":        str(event.get("explanation", "") or "")[:500],
         "externalId": f"INC-{str(incident_id).zfill(4)}",
     }
-    extension = " ".join(f"{k}={v}" for k, v in fields.items() if v != "")
-    return f"CEF:0|TrustFlow|TrustFlow|3.0|{event.get('attack_type','unknown')}|TrustFlow Alert|{severity}|{extension}"
+    extension = " ".join(f"{k}={_cef_escape(v)}" for k, v in fields.items() if v != "")
+    return f"CEF:0|TrustFlow|TrustFlow|1.0|{_cef_header_escape(event.get('attack_type', 'unknown'))}|TrustFlow Alert|{severity}|{extension}"
+
+
+def _guard_url(url: str) -> tuple[bool, str]:
+    allowed, reason = validate_outbound_url(url)
+    if not allowed:
+        return False, f"SSRF guard blocked SIEM URL: {reason}"
+    return True, "ok"
 
 
 def _send_splunk(prefs, event: dict, incident_id: int) -> dict:
@@ -44,12 +70,18 @@ def _send_splunk(prefs, event: dict, incident_id: int) -> dict:
     if not prefs.siem_url or not prefs.siem_token:
         return {"ok": False, "error": "splunk url/token missing"}
     url = prefs.siem_url.rstrip("/") + "/services/collector/event"
+    ok, reason = _guard_url(url)
+    if not ok:
+        return {"ok": False, "error": reason}
+    index = prefs.siem_index or "trustflow"
+    if not _INDEX_RE.match(index):
+        return {"ok": False, "error": "invalid siem index name"}
     payload = {
         "time": int(datetime.utcnow().timestamp()),
         "host": "trustflow",
         "source": "trustflow-saas",
         "sourcetype": "trustflow:incident",
-        "index": prefs.siem_index or "trustflow",
+        "index": index,
         "event": {
             "incident_id": incident_id,
             "user":        event.get("user"),
@@ -64,10 +96,13 @@ def _send_splunk(prefs, event: dict, incident_id: int) -> dict:
     }
     headers = {"Authorization": f"Splunk {prefs.siem_token}", "Content-Type": "application/json"}
     try:
-        r = requests.post(url, json=payload, headers=headers, timeout=_TIMEOUT, verify=False)
-        return {"ok": r.status_code in (200, 201), "status": r.status_code, "body": r.text[:200]}
+        r = requests.post(
+            url, json=payload, headers=headers, timeout=_TIMEOUT,
+            verify=True, allow_redirects=False,
+        )
+        return {"ok": r.status_code in (200, 201), "status": r.status_code}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"Splunk export failed: {type(e).__name__}"}
 
 
 def _send_elastic(prefs, event: dict, incident_id: int) -> dict:
@@ -75,7 +110,12 @@ def _send_elastic(prefs, event: dict, incident_id: int) -> dict:
     if not prefs.siem_url:
         return {"ok": False, "error": "elastic url missing"}
     index = prefs.siem_index or "trustflow"
+    if not _INDEX_RE.match(index):
+        return {"ok": False, "error": "invalid elastic index name"}
     url = prefs.siem_url.rstrip("/") + f"/{index}/_bulk"
+    ok, reason = _guard_url(url)
+    if not ok:
+        return {"ok": False, "error": reason}
     doc = {
         "@timestamp": datetime.utcnow().isoformat() + "Z",
         "incident_id": incident_id,
@@ -96,19 +136,25 @@ def _send_elastic(prefs, event: dict, incident_id: int) -> dict:
     if prefs.siem_token:
         headers["Authorization"] = f"ApiKey {prefs.siem_token}"
     try:
-        r = requests.post(url, data=body, headers=headers, timeout=_TIMEOUT, verify=False)
-        return {"ok": r.status_code in (200, 201), "status": r.status_code, "body": r.text[:200]}
+        r = requests.post(
+            url, data=body, headers=headers, timeout=_TIMEOUT,
+            verify=True, allow_redirects=False,
+        )
+        return {"ok": r.status_code in (200, 201), "status": r.status_code}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"Elastic export failed: {type(e).__name__}"}
 
 
 def _send_datadog(prefs, event: dict, incident_id: int) -> dict:
-    """Datadog Logs Intake — POST https://http-intake.logs.datadoghq.com/v1/input/{API_KEY}"""
+    """Datadog Logs Intake — POST {base}/api/v2/logs with DD-API-KEY header."""
     if not prefs.siem_token:
         return {"ok": False, "error": "datadog api key missing"}
     base = prefs.siem_url.rstrip("/") if prefs.siem_url else "https://http-intake.logs.datadoghq.com"
-    url = f"{base}/v1/input/{prefs.siem_token}"
-    payload = {
+    url = f"{base}/api/v2/logs"
+    ok, reason = _guard_url(url)
+    if not ok:
+        return {"ok": False, "error": reason}
+    payload = [{
         "ddsource": "trustflow",
         "ddtags":   f"env:saas,attack_type:{event.get('attack_type','unknown')},incident_id:{incident_id}",
         "hostname": "trustflow-saas",
@@ -123,18 +169,25 @@ def _send_datadog(prefs, event: dict, incident_id: int) -> dict:
             "resource":    event.get("resource"),
         },
         "level": "ERROR" if (event.get("risk_score", 0) >= 80) else "WARN",
-    }
+    }]
+    headers = {"Content-Type": "application/json", "DD-API-KEY": prefs.siem_token}
     try:
-        r = requests.post(url, json=payload, timeout=_TIMEOUT)
-        return {"ok": r.status_code in (200, 202), "status": r.status_code, "body": r.text[:200]}
+        r = requests.post(
+            url, json=payload, headers=headers, timeout=_TIMEOUT,
+            verify=True, allow_redirects=False,
+        )
+        return {"ok": r.status_code in (200, 202), "status": r.status_code}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"Datadog export failed: {type(e).__name__}"}
 
 
 def _send_webhook(prefs, event: dict, incident_id: int) -> dict:
     """Generic HTTPS POST — JSON body, optional Bearer token."""
     if not prefs.siem_url:
         return {"ok": False, "error": "webhook url missing"}
+    ok, reason = _guard_url(prefs.siem_url)
+    if not ok:
+        return {"ok": False, "error": reason}
     payload = {
         "incident_id": incident_id,
         "timestamp":   datetime.utcnow().isoformat() + "Z",
@@ -155,10 +208,13 @@ def _send_webhook(prefs, event: dict, incident_id: int) -> dict:
     if prefs.siem_token:
         headers["Authorization"] = f"Bearer {prefs.siem_token}"
     try:
-        r = requests.post(prefs.siem_url, json=payload, headers=headers, timeout=_TIMEOUT)
-        return {"ok": r.status_code in (200, 201, 202, 204), "status": r.status_code, "body": r.text[:200]}
+        r = requests.post(
+            prefs.siem_url, json=payload, headers=headers, timeout=_TIMEOUT,
+            verify=True, allow_redirects=False,
+        )
+        return {"ok": r.status_code in (200, 201, 202, 204), "status": r.status_code}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"Webhook export failed: {type(e).__name__}"}
 
 
 _DISPATCHERS = {
@@ -170,10 +226,7 @@ _DISPATCHERS = {
 
 
 def export_event(prefs, event: dict, incident_id: int) -> dict:
-    """
-    Push a single event to the tenant's configured SIEM.
-    Returns: {ok: bool, siem_type, status?, error?, body?}
-    """
+    """Push a single event to the tenant's configured SIEM."""
     if prefs is None or not prefs.enable_siem or not prefs.siem_type:
         return {"ok": False, "skipped": True, "reason": "siem disabled"}
     fn = _DISPATCHERS.get((prefs.siem_type or "").lower())

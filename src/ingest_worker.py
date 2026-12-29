@@ -146,17 +146,37 @@ def process_pending(once: bool = False) -> int:
             return processed
 
 
+DLQ_STREAM = os.getenv("INGEST_DLQ_STREAM", f"{INGEST_STREAM}:dlq")
+MAX_RETRIES = int(os.getenv("INGEST_MAX_RETRIES", "3"))
+
+
 def _process_one(c, stream, handler, entry_id, fields, db) -> None:
     try:
         handler(fields, db)
-    except Exception as e:
-        print(f"[worker] {stream} entry {entry_id} failed: {e}", flush=True)
-    finally:
-        # ACK even on handler failure — a poison message must not loop forever
         try:
             c.xack(stream, CONSUMER_GROUP, entry_id)
         except Exception:
             pass
+    except Exception as e:
+        print(f"[worker] {stream} entry {entry_id} failed: {e}", flush=True)
+        retry_key = f"tf:retry:{stream}:{entry_id}"
+        try:
+            attempts = int(c.incr(retry_key))
+            c.expire(retry_key, 3600)
+        except Exception:
+            attempts = MAX_RETRIES
+        if attempts >= MAX_RETRIES:
+            try:
+                c.xadd(DLQ_STREAM, {
+                    "source_stream": stream,
+                    "entry_id": str(entry_id),
+                    "error": str(e)[:500],
+                    "payload": fields.get("payload", "{}"),
+                }, maxlen=10000, approximate=True)
+                c.delete(retry_key)
+                c.xack(stream, CONSUMER_GROUP, entry_id)
+            except Exception:
+                pass
 
 
 def main():

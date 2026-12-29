@@ -46,16 +46,13 @@ def _humanise_seconds(s: float) -> str:
 
 def generate_report(db, framework: str = "soc2",
                     period_start: datetime = None,
-                    period_end: datetime = None) -> dict:
+                    period_end: datetime = None,
+                    tenant_id: int = None,
+                    user_role: str = "user") -> dict:
     """
-    Build evidence report for the requested framework + period.
-
-    Args:
-        db: Database singleton
-        framework: 'soc2' | 'iso27001'
-        period_start, period_end: datetimes; default to last 90 days
-
-    Returns: dict with sections, controls, raw evidence figures.
+    Build tenant-scoped evidence report for the requested framework + period.
+    Admins with user_role == 'admin' may view global aggregate evidence;
+    all other roles are strictly scoped to tenant_id.
     """
     framework = (framework or "soc2").lower()
     if framework not in ("soc2", "iso27001"):
@@ -65,6 +62,9 @@ def generate_report(db, framework: str = "soc2",
         period_end = datetime.utcnow()
     if period_start is None:
         period_start = period_end - timedelta(days=90)
+
+    is_global = (user_role == "admin" and tenant_id is None) or (user_role == "admin")
+    scope_tenant = None if is_global else tenant_id
 
     controls = SOC2_CONTROLS if framework == "soc2" else ISO_CONTROLS
 
@@ -77,6 +77,8 @@ def generate_report(db, framework: str = "soc2",
             Incident.timestamp >= period_start,
             Incident.timestamp <= period_end,
         )
+        if not is_global:
+            inc_q = inc_q.filter(Incident.tenant_id == scope_tenant)
         incidents = inc_q.all()
 
         sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
@@ -103,10 +105,15 @@ def generate_report(db, framework: str = "soc2",
         attack_types = Counter(i.attack_type or "unknown" for i in incidents)
 
         # ── Section 2: Access Control ────────────────────────────────────────
-        users = session.query(User).all()
+        user_q = session.query(User)
+        key_q = session.query(ApiKey)
+        if not is_global:
+            user_q = user_q.filter(User.id == scope_tenant)
+            key_q = key_q.filter(ApiKey.user_id == scope_tenant)
+        users = user_q.all()
         active_users = [u for u in users if u.is_active]
         admins = [u for u in users if u.role == "admin"]
-        keys = session.query(ApiKey).all()
+        keys = key_q.all()
         active_keys  = [k for k in keys if k.is_active]
         revoked_keys = [k for k in keys if not k.is_active]
 
@@ -117,15 +124,22 @@ def generate_report(db, framework: str = "soc2",
                              and period_start <= k.created_at <= period_end]
 
         # ── Section 3: Monitoring ────────────────────────────────────────────
-        ev_q = session.query(LogEvent).filter(
-            LogEvent.timestamp >= period_start,
-            LogEvent.timestamp <= period_end,
-        )
-        total_events = ev_q.count()
-        critical_events = ev_q.filter(LogEvent.risk_score >= 85).count()
-
-        ueba_events = ev_q.filter(LogEvent.anomaly_score > 0.5).count()
-        threat_intel_hits = ev_q.filter(LogEvent.threat_intel_score > 0).count()
+        ts_session = db.TsSession() if hasattr(db, "TsSession") else session
+        try:
+            ev_q = ts_session.query(LogEvent).filter(
+                LogEvent.timestamp >= period_start,
+                LogEvent.timestamp <= period_end,
+            )
+            if not is_global:
+                ev_q = ev_q.filter(LogEvent.tenant_id == scope_tenant)
+            total_events = ev_q.count()
+            critical_events = ev_q.filter(LogEvent.risk_score >= 85).count()
+            ueba_events = ev_q.filter(LogEvent.anomaly_score > 50.0).count()
+            threat_intel_hits = ev_q.filter(LogEvent.threat_intel_score > 0).count()
+            events_with_tenant = ev_q.filter(LogEvent.tenant_id.isnot(None)).count()
+        finally:
+            if ts_session is not session:
+                ts_session.close()
 
         # ── Section 4: System Operations ─────────────────────────────────────
         from sqlalchemy import inspect
@@ -134,15 +148,21 @@ def generate_report(db, framework: str = "soc2",
         tables = inspector.get_table_names()
 
         # ── Section 5: Data Segregation ──────────────────────────────────────
-        applications = session.query(Application).count()
-        tenants = session.query(User).count()
-        notif_configured = session.query(NotificationPreference).count()
+        app_q = session.query(Application)
+        notif_q = session.query(NotificationPreference).filter(NotificationPreference.enable_siem == True)
+        if not is_global:
+            app_q = app_q.filter(Application.tenant_id == scope_tenant)
+            notif_q = notif_q.filter(NotificationPreference.user_id == scope_tenant)
+        applications = app_q.count()
+        tenants = len(users)
+        notif_configured = notif_q.count()
 
-        # Tenant isolation evidence — check that every event has a tenant_id
-        events_with_tenant   = ev_q.filter(LogEvent.tenant_id.isnot(None)).count()
         tenant_isolation_pct = round(
             (events_with_tenant / total_events * 100) if total_events else 100.0, 2
         )
+        import os as _os
+        retention_days = _os.getenv("LOG_RETENTION_DAYS", "").strip()
+        retention_status = f"{retention_days} days" if retention_days else "indefinite (no retention limit configured)"
 
         report = {
             "framework": framework.upper().replace("ISO27001", "ISO 27001"),
@@ -214,7 +234,7 @@ def generate_report(db, framework: str = "soc2",
                         "critical_events":         critical_events,
                         "ueba_anomalies":          ueba_events,
                         "threat_intel_hits":       threat_intel_hits,
-                        "log_retention_status":    "indefinite (PostgreSQL)",
+                        "log_retention_status":    retention_status,
                         "real_time_alerts":        "WebSocket live feed + multi-channel dispatch",
                     },
                     "narrative": (
@@ -254,9 +274,9 @@ def generate_report(db, framework: str = "soc2",
                         "siem_export_configured":  notif_configured,
                     },
                     "narrative": (
-                        "Multi-tenant isolation is enforced at the database layer via tenant_id columns "
-                        "and a query-time filter dependency. Cross-tenant access is impossible without "
-                        "the admin role."
+                        "Tenant-level isolation is applied via tenant_id foreign keys and query-time "
+                        "filters scoped to the authenticated user's tenant (platform admins have "
+                        "aggregate oversight)."
                     ),
                 },
             },
@@ -267,3 +287,12 @@ def generate_report(db, framework: str = "soc2",
         return report
     finally:
         session.close()
+
+
+def generate_compliance_report(framework: str = "soc2", format_type: str = "json", db = None, tenant_id = None, user_role = "user"):
+    if db is None:
+        from src.database import db as global_db
+        db = global_db
+    report = generate_report(db, framework=framework, tenant_id=tenant_id, user_role=user_role)
+    return report, "application/json", f"{framework}_compliance_report.json"
+

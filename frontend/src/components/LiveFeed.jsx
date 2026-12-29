@@ -6,6 +6,7 @@ export default function LiveFeed() {
   const [events, setEvents] = useState([]);
   const feedRef = useRef(null);
   const wsRef = useRef(null);
+  const reconnectRef = useRef(null);
 
   const formatTime = (ts) => {
     const d = parseDate(ts);
@@ -26,20 +27,24 @@ export default function LiveFeed() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+
+    const scheduleReconnect = (delayMs) => {
+      if (cancelled) return;
+      clearTimeout(reconnectRef.current);
+      reconnectRef.current = setTimeout(connect, delayMs);
+    };
+
     const connect = () => {
+      if (cancelled) return;
       try {
-        // The server requires a valid JWT to scope the live feed to the
-        // current tenant. Read it from localStorage and append as ?token=…
-        // (browser WebSockets can't carry an Authorization header).
         let accessToken = '';
         try {
           const raw = localStorage.getItem('tp_tokens');
           if (raw) accessToken = JSON.parse(raw).access_token || '';
         } catch { /* ignore */ }
         if (!accessToken) {
-          // Not logged in — don't open an unauth connection. Retry later;
-          // it'll succeed once the user has a session.
-          setTimeout(connect, 5000);
+          scheduleReconnect(5000);
           return;
         }
         const origin = apiBase || `${window.location.protocol}//${window.location.host}`;
@@ -48,30 +53,36 @@ export default function LiveFeed() {
         wsRef.current = ws;
 
         ws.onmessage = (e) => {
-          const msg = JSON.parse(e.data);
-          if (msg.type === 'ping') return;
-          if (msg.type === 'new_event' || msg.type === 'history_event') {
-            setEvents(prev => {
-              const next = [msg.data, ...prev];
-              return next.slice(0, 200); // keep last 200
-            });
+          let msg;
+          try {
+            msg = JSON.parse(e.data);
+          } catch {
+            return;
+          }
+          if (!msg || msg.type === 'ping' || msg.type === 'heartbeat' || msg.type === 'ready') return;
+          if ((msg.type === 'new_event' || msg.type === 'history_event') && msg.data) {
+            setEvents(prev => [msg.data, ...prev].slice(0, 200));
           }
         };
 
         ws.onclose = () => {
-          setTimeout(connect, 3000);
+          scheduleReconnect(3000);
         };
 
         ws.onerror = () => {
-          ws.close();
+          try { ws.close(); } catch { /* ignore */ }
         };
-      } catch (err) {
-        setTimeout(connect, 5000);
+      } catch {
+        scheduleReconnect(5000);
       }
     };
 
     connect();
-    return () => wsRef.current?.close();
+    return () => {
+      cancelled = true;
+      clearTimeout(reconnectRef.current);
+      try { wsRef.current?.close(); } catch { /* ignore */ }
+    };
   }, []);
 
   return (
